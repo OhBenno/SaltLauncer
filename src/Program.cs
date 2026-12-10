@@ -577,6 +577,7 @@ namespace SaltLauncer
         public static readonly Color Red = Color.FromArgb(220, 60, 61);      // #dc3c3d status critical
         public static readonly Color SlotInk = Color.FromArgb(122, 152, 176); // #7a98b0 slot · busy line
         public static readonly Color BtnBorder = Color.FromArgb(79, 79, 79);  // #4f4f4f neutral button edge
+        public static readonly Color FieldFocus = Color.FromArgb(112, 112, 112); // focused/hover field edge
 
         // Advanced window — the one light surface. Same roles re-valued for a white
         // sheet: inputs stay white and let their border draw the box, the amber note
@@ -819,6 +820,20 @@ namespace SaltLauncer
             p.Resize += delegate { p.Invalidate(); };
             return p;
         }
+
+        /// <summary>Rounded-rectangle path, radius d/2 — the pill outline the
+        /// dashboard's buttons and the folder dropdown share.</summary>
+        public static GraphicsPath Rounded(Rectangle r, int radius)
+        {
+            int d = radius * 2;
+            var path = new GraphicsPath();
+            path.AddArc(r.Left, r.Top, d, d, 180, 90);
+            path.AddArc(r.Right - d, r.Top, d, d, 270, 90);
+            path.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            path.AddArc(r.Left, r.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
     }
 
     /// <summary>Flat dark button with a rounded 1px outline — the basalt
@@ -911,6 +926,469 @@ namespace SaltLauncer
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); Invalidate(); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); Invalidate(); }
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
+    }
+
+    /// <summary>Modern stand-in for the native folder ComboBox the launcher row
+    /// used to carry: a rounded dark field with a hairline border and a chevron
+    /// button, over a custom-drawn popup list (FolderPopup) instead of the
+    /// system list the native control drops down. The field stays editable, so
+    /// a path can always be typed whole, and typing filters the recent-folder
+    /// history live, browser-address-bar style. The chevron flips and takes the
+    /// accent ink while the list is open.</summary>
+    internal sealed class FolderCombo : Control
+    {
+        const int Radius = 5;
+        const int ArrowW = 24;   // chevron hit strip at the right edge
+        const int FieldH = 26;
+        const int WM_LBUTTONDOWN = 0x0201;
+
+        readonly TextBox _txt;
+        readonly FolderPopup _popup;
+        readonly OutsideClickFilter _filter;
+        bool _hoverArrow;
+        bool _settingText;
+
+        // Control defines a TextChanged too; this control raises its own, and
+        // every consumer here sees the FolderCombo-typed member.
+        public new event EventHandler TextChanged;
+
+        public FolderCombo()
+        {
+            _popup = new FolderPopup();
+            _popup.Combo = this;
+            _filter = new OutsideClickFilter(this);
+
+            SetStyle(ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Height = FieldH;
+
+            _txt = new TextBox
+            {
+                BorderStyle = BorderStyle.None,
+                BackColor = Theme.Field,
+                ForeColor = Theme.Text,
+                Font = new Font(Fonts.Sans, 9.5f),
+            };
+            // Unlike the native combo this replaces — which selected the whole
+            // path on focus under the system's saturated blue highlight — a
+            // plain field only highlights what the user actually selects.
+            _txt.GotFocus += delegate { Invalidate(); };
+            _txt.LostFocus += delegate { Invalidate(); };
+            _txt.KeyDown += Txt_KeyDown;
+            _txt.TextChanged += delegate
+            {
+                if (!_settingText)
+                {
+                    _popup.Filter(Text);
+                    if (!_popup.Visible) ShowPopupCore();
+                }
+                if (TextChanged != null) TextChanged(this, EventArgs.Empty);
+            };
+            Controls.Add(_txt);
+            LayoutText();
+        }
+
+        public override string Text
+        {
+            get { return _txt.Text; }
+            set
+            {
+                _settingText = true;
+                _txt.Text = value;
+                _settingText = false;
+                Invalidate();
+            }
+        }
+
+        public void SetItems(string[] items) { _popup.SetItems(items); }
+
+        public void TogglePopup()
+        {
+            if (_popup.Visible) ClosePopup();
+            else OpenList();
+        }
+
+        void OpenList()
+        {
+            if (_popup.Visible) return;
+            _popup.Filter(Text);
+            ShowPopupCore();
+        }
+
+        void ShowPopupCore()
+        {
+            _popup.Show();
+            Form owner = FindForm();
+            if (owner != null)
+            {
+                owner.Deactivate += OnOwnerInactive;
+                owner.Move += OnOwnerInactive;
+            }
+            Application.AddMessageFilter(_filter);
+            Invalidate();
+        }
+
+        void OnOwnerInactive(object sender, EventArgs e) { ClosePopup(); }
+
+        void ClosePopup()
+        {
+            if (_popup.Visible) _popup.Hide();
+            Form owner = FindForm();
+            if (owner != null)
+            {
+                owner.Deactivate -= OnOwnerInactive;
+                owner.Move -= OnOwnerInactive;
+            }
+            Application.RemoveMessageFilter(_filter);
+            Invalidate();
+        }
+
+        /// <summary>Commit a picked folder: set it, park the caret at the end,
+        /// close the list. Programmatic sets don't re-filter or re-open.</summary>
+        public void SetTextCommit(string text)
+        {
+            _settingText = true;
+            _txt.Text = text;
+            _settingText = false;
+            _txt.SelectionStart = _txt.TextLength;
+            _txt.SelectionLength = 0;
+            ClosePopup();
+        }
+
+        void Txt_KeyDown(object sender, KeyEventArgs e)
+        {
+            switch (e.KeyCode)
+            {
+                case Keys.Down:
+                case Keys.Up:
+                    OpenList();
+                    _popup.MoveSel(e.KeyCode == Keys.Down ? 1 : -1);
+                    e.Handled = true;
+                    break;
+                case Keys.F4:
+                    TogglePopup();
+                    e.Handled = true;
+                    break;
+                case Keys.Escape:
+                    if (_popup.Visible) { ClosePopup(); e.Handled = true; }
+                    break;
+                case Keys.Enter:
+                    if (_popup.Visible)
+                    {
+                        if (!_popup.TryCommit()) ClosePopup();
+                        e.Handled = true;
+                    }
+                    break;
+                case Keys.Tab:
+                    ClosePopup();
+                    break;
+            }
+        }
+
+        void LayoutText()
+        {
+            // OnSizeChanged can fire from the ctor's Height set, before _txt exists
+            if (_txt == null) return;
+            int h = _txt.PreferredHeight;
+            _txt.SetBounds(9, Math.Max(0, (Height - h) / 2), Width - ArrowW - 14, h);
+        }
+
+        protected override void OnSizeChanged(EventArgs e)
+        {
+            base.OnSizeChanged(e);
+            LayoutText();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            bool over = e.X >= Width - ArrowW;
+            if (over != _hoverArrow) { _hoverArrow = over; Invalidate(); }
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            if (_hoverArrow) { _hoverArrow = false; Invalidate(); }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left && e.X >= Width - ArrowW)
+            {
+                TogglePopup();
+                return;
+            }
+            _txt.Focus();
+            base.OnMouseDown(e);
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            using (var path = Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Radius))
+            {
+                using (var fb = new SolidBrush(Theme.Field))
+                    g.FillPath(fb, path);
+                Color edge = _txt.Focused || _popup.Visible ? Theme.FieldFocus : Theme.BtnBorder;
+                using (var pen = new Pen(edge, 1f))
+                    g.DrawPath(pen, path);
+            }
+
+            // chevron — flips up and takes the accent ink while the list is open
+            int cx = Width - ArrowW / 2;
+            int cy = Height / 2;
+            Color ink = _popup.Visible ? Theme.Orange : (_hoverArrow ? Theme.Text : Theme.Muted);
+            using (var pen = new Pen(ink, 1.6f))
+            {
+                pen.StartCap = LineCap.Round;
+                pen.EndCap = LineCap.Round;
+                if (_popup.Visible)
+                {
+                    g.DrawLine(pen, cx - 4, cy + 2, cx, cy - 2);
+                    g.DrawLine(pen, cx, cy - 2, cx + 4, cy + 2);
+                }
+                else
+                {
+                    g.DrawLine(pen, cx - 4, cy - 2, cx, cy + 2);
+                    g.DrawLine(pen, cx, cy + 2, cx + 4, cy - 2);
+                }
+            }
+        }
+
+        /// <summary>Closes the list when a click lands anywhere outside it.</summary>
+        sealed class OutsideClickFilter : IMessageFilter
+        {
+            readonly FolderCombo _c;
+            public OutsideClickFilter(FolderCombo c) { _c = c; }
+            public bool PreFilterMessage(ref Message m)
+            {
+                if (m.Msg == WM_LBUTTONDOWN && m.HWnd != _c._popup.Handle)
+                    _c.ClosePopup();
+                return false;
+            }
+        }
+    }
+
+    /// <summary>The folder dropdown's list sheet: a borderless top-level window
+    /// drawn in the dashboard's dark — rounded hairline border, a small caption,
+    /// folder glyphs, hover and keyboard shading with an orange accent bar —
+    /// filtered live against what the field shows. It never activates on
+    /// click (WS_EX_NOACTIVATE), so the caret stays in the field.</summary>
+    internal sealed class FolderPopup : Form
+    {
+        const int Radius = 5;
+        const int RowH = 26;
+        const int CapH = 24;
+
+        readonly Font _cap = new Font(Fonts.Sans, 7.5f);
+        readonly Font _row = new Font(Fonts.Sans, 9.5f);
+
+        FolderCombo _combo;
+        readonly List<string> _items = new List<string>();
+        readonly List<string> _shown = new List<string>();
+        int _sel = -1;
+
+        public FolderCombo Combo
+        {
+            get { return _combo; }
+            set { _combo = value; }
+        }
+
+        public FolderPopup()
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            // SizeAndPlace positions the sheet relative to the field; without
+            // Manual the default start position overrides Left/Top on Show.
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Theme.Field;
+            ForeColor = Theme.Text;
+            SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer
+                | ControlStyles.ResizeRedraw, true);
+        }
+
+        // Never activate on click (the managed ShowWithoutActivating is not in
+        // the framework reference this builds against): WS_EX_NOACTIVATE keeps
+        // the caret in the field above while rows are hovered and picked.
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.ExStyle |= 0x08000000;   // WS_EX_NOACTIVATE
+                return cp;
+            }
+        }
+
+        public void SetItems(string[] items)
+        {
+            _items.Clear();
+            _items.AddRange(items);
+            if (Visible) Filter(_combo.Text);
+        }
+
+        /// <summary>Recompute the filtered view, size and place; the caller
+        /// decides whether the sheet is visible.</summary>
+        public void Filter(string query)
+        {
+            query = (query ?? "").Trim();
+            _shown.Clear();
+            foreach (string s in _items)
+                if (query.Length == 0 || s.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
+                    _shown.Add(s);
+            _sel = -1;
+            SizeAndPlace();
+            Invalidate();
+        }
+
+        public void MoveSel(int dir)
+        {
+            if (_shown.Count == 0) return;
+            if (_sel < 0) _sel = dir > 0 ? 0 : _shown.Count - 1;
+            else
+            {
+                _sel += dir;
+                if (_sel < 0) _sel = 0;
+                else if (_sel >= _shown.Count) _sel = _shown.Count - 1;
+            }
+            Invalidate();
+        }
+
+        /// <summary>Commit the keyboard/hover selection; false when nothing is
+        /// selected, in which case Enter just closes.</summary>
+        public bool TryCommit()
+        {
+            if (_sel < 0 || _sel >= _shown.Count) return false;
+            _combo.SetTextCommit(_shown[_sel]);
+            return true;
+        }
+
+        int RowAt(int y)
+        {
+            if (_shown.Count == 0 || y < CapH) return -1;
+            int i = (y - CapH) / RowH;
+            return i < _shown.Count ? i : -1;
+        }
+
+        void SizeAndPlace()
+        {
+            int rows = _shown.Count == 0 ? 1 : _shown.Count;
+            Width = Math.Min(Math.Max(_combo.Width, 240), 460);
+            Height = CapH + rows * RowH + 6;
+            Point p = _combo.PointToScreen(new Point(0, _combo.Height + 3));
+            Rectangle va = SystemInformation.VirtualScreen;
+            if (p.Y + Height > va.Bottom)   // near the screen bottom: flip above
+                p.Y = _combo.PointToScreen(new Point(0, 0)).Y - Height - 3;
+            Left = p.X;
+            Top = p.Y;
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            ApplyRegion();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            ApplyRegion();
+        }
+
+        void ApplyRegion()
+        {
+            if (Width < Radius * 2 || Height < Radius * 2) return;
+            using (var path = Ui.Rounded(new Rectangle(0, 0, Width, Height), Radius))
+                Region = new Region(path);
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            int i = RowAt(e.Y);
+            if (i != _sel) { _sel = i; Invalidate(); }
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            if (e.Button == MouseButtons.Left)
+            {
+                int i = RowAt(e.Y);
+                if (i >= 0) _combo.SetTextCommit(_shown[i]);
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+
+            using (var fb = new SolidBrush(Theme.Field))
+                g.FillRectangle(fb, ClientRectangle);
+
+            TextRenderer.DrawText(g, "RECENT", _cap, new Rectangle(10, 4, Width - 20, CapH - 8),
+                Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                | TextFormatFlags.NoPrefix);
+
+            if (_shown.Count == 0)
+            {
+                TextRenderer.DrawText(g, "no matching folders", _row,
+                    new Rectangle(10, CapH, Width - 20, RowH), Theme.Muted,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            }
+            else
+            {
+                for (int i = 0; i < _shown.Count; i++)
+                {
+                    Rectangle rr = new Rectangle(4, CapH + i * RowH, Width - 8, RowH);
+                    bool hot = i == _sel;
+                    if (hot)
+                    {
+                        using (var hb = new SolidBrush(Color.FromArgb(46, 46, 46)))
+                            g.FillRectangle(hb, rr);
+                        using (var ab = new SolidBrush(Theme.Orange))
+                            g.FillRectangle(ab, new Rectangle(rr.Left, rr.Top + 4, 2, rr.Height - 8));
+                    }
+                    DrawFolder(g, new Rectangle(rr.Left + 7, rr.Top + (RowH - 10) / 2, 14, 10),
+                        hot ? Theme.Text : Theme.Muted);
+                    TextRenderer.DrawText(g, _shown[i], _row,
+                        new Rectangle(rr.Left + 30, rr.Top, rr.Width - 36, rr.Height),
+                        Theme.Text,
+                        TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                        | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine
+                        | TextFormatFlags.EndEllipsis);
+                }
+            }
+
+            using (var path = Ui.Rounded(new Rectangle(0, 0, Width - 1, Height - 1), Radius))
+                using (var pen = new Pen(Theme.BtnBorder, 1f))
+                    g.DrawPath(pen, path);
+        }
+
+        /// <summary>Small outlined folder with a tab step — drawn, not a font
+        /// glyph: icon faces vary across builds and a missing face degrades to
+        /// tofu boxes.</summary>
+        static void DrawFolder(Graphics g, Rectangle r, Color ink)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            var pts = new PointF[]
+            {
+                new PointF(r.Left, r.Top + 2.5f),
+                new PointF(r.Left + 4.5f, r.Top + 2.5f),
+                new PointF(r.Left + 6f, r.Top + 4.5f),
+                new PointF(r.Right, r.Top + 4.5f),
+                new PointF(r.Right, r.Bottom),
+                new PointF(r.Left, r.Bottom),
+            };
+            using (var pen = new Pen(ink, 1.2f))
+            using (var path = new GraphicsPath())
+            {
+                pen.LineJoin = LineJoin.Round;
+                path.AddPolygon(pts);
+                g.DrawPath(pen, path);
+            }
+        }
     }
 
     /// <summary>Small-caps section header with letter-tracking (PREFILL) — the
@@ -1373,7 +1851,7 @@ namespace SaltLauncer
         Label lblModel, lblEndpoint;
         Label lblFooter, lblHeart;
         RoundedButton btnToggle, btnAdvanced, btnCldBrowse, btnCldLaunch, btnOpen;
-        ComboBox cmbCldDir;
+        FolderCombo cmbCldDir;
 
         Process _proc;
         bool _running;
@@ -1561,19 +2039,9 @@ namespace SaltLauncer
 
             // ---- hero row right: folder · browse · launch · advanced in one
             // horizontal row beside the decode figure ----
-            cmbCldDir = new ComboBox
-            {
-                DropDownStyle = ComboBoxStyle.DropDown,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.Field,
-                ForeColor = Theme.Text,
-                Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
-                Margin = new Padding(12, 31, 0, 0),
-            };
-            // A focused combo selects its whole text, and the system highlight is
-            // blue — it lands as a saturated bar across the path on a dark field.
-            // Drop the selection on focus; the caret is enough to show where you are.
-            cmbCldDir.GotFocus += delegate { cmbCldDir.SelectionLength = 0; };
+            cmbCldDir = new FolderCombo();
+            cmbCldDir.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            cmbCldDir.Margin = new Padding(12, 31, 0, 0);
             btnCldBrowse = new RoundedButton("…", Theme.Muted, Theme.BtnBorder);
             btnCldBrowse.Margin = new Padding(6, 32, 0, 0);
             btnCldLaunch = new RoundedButton("Launch claude", Theme.Orange, Theme.Orange);
@@ -1694,7 +2162,7 @@ namespace SaltLauncer
                     StartPosition = FormStartPosition.CenterScreen;
             }
             PopulateModels();
-            cmbCldDir.Items.AddRange(_cldHistory.ToArray());
+            cmbCldDir.SetItems(_cldHistory.ToArray());
             UpdateModelName();
             UpdatePreview();
 
@@ -2025,10 +2493,7 @@ namespace SaltLauncer
             });
             _cldHistory.Insert(0, dir);
             while (_cldHistory.Count > 10) _cldHistory.RemoveAt(_cldHistory.Count - 1);
-            string cur = cmbCldDir.Text;
-            cmbCldDir.Items.Clear();
-            cmbCldDir.Items.AddRange(_cldHistory.ToArray());
-            cmbCldDir.Text = cur;
+            cmbCldDir.SetItems(_cldHistory.ToArray());
         }
 
         // ---- basalt process ----

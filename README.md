@@ -42,10 +42,12 @@ instances; see Build below).
   the prefill rate of the most recent completed request at the right.
 - **used tokens · requests** — total generated tokens across completed (`done`) requests,
   and the request count.
-- **Launcher row, right of the hero** — the folder dropdown (remembers recent folders via
-  the **…** browser), the orange rounded **Launch claude** button and **Advanced…** in one
-  horizontal row in the empty space beside the decode figure, instead of full-width rows
-  below.
+- **Launcher row, right of the hero** — the folder dropdown, a rounded dark field with a
+  chevron over a custom-drawn list (folder glyphs, a RECENT caption, recent-folder history
+  that filters live as you type, hover/keyboard selection with an accent bar — ↑ ↓ Enter
+  Esc F4 — and the **…** browser), the orange rounded **Launch claude** button and
+  **Advanced…** in one horizontal row in the empty space beside the decode figure,
+  instead of full-width rows below.
   The claude model name is derived from the selected basalt model's file name — there is
   no separate model box. Launching while basalt is not running asks for confirmation.
   **Advanced…** opens the basalt-options window (below); its controls are locked, with a
