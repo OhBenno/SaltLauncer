@@ -589,6 +589,137 @@ namespace SaltLauncer
         public static readonly Color FieldFocus = Color.FromArgb(112, 112, 112); // focused/hover field edge
     }
 
+    /// <summary>Live figures for the top usage meters. CPU and RAM come from two
+    /// kernel32 calls on the UI thread (one syscall each, once a second); GPU and
+    /// VRAM come from nvidia-smi on a background thread at a 2s cadence — spawning
+    /// the process every second is noisy, and the figures move slower than that
+    /// anyway. Windows has no vendor-neutral one-call GPU API, and basalt is
+    /// CUDA-only, so an NVIDIA-only source is honest here: any other machine
+    /// simply shows "—".</summary>
+    internal static class SysInfo
+    {
+        public static double? CpuPercent;    // null until the second sample
+        public static double? RamPercent;
+        public static double? GpuPercent;    // null when nvidia-smi is absent or failing
+        public static double? VramPercent;
+
+        static long _prevCpuTotal;   // kernel + user; Windows counts idle inside kernel
+        static long _prevIdle;
+        static System.Threading.Thread _gpuThread;
+        static volatile bool _gpuStop;
+
+        [StructLayout(LayoutKind.Sequential)]
+        struct MemoryStatusEx
+        {
+            public uint dwLength;
+            public uint dwMemoryLoad;
+            public ulong ullTotalPhys;
+            public ulong ullAvailPhys;
+            public ulong ullTotalPageFile;
+            public ulong ullAvailPageFile;
+            public ulong ullTotalVirtual;
+            public ulong ullAvailVirtual;
+            public ulong ullAvailExtendedVirtual;
+        }
+
+        [DllImport("kernel32.dll")]
+        static extern bool GetSystemTimes(out long idle, out long kernel, out long user);
+
+        [DllImport("kernel32.dll")]
+        static extern bool GlobalMemoryStatusEx(ref MemoryStatusEx buffer);
+
+        /// <summary>Called from the 1s UI tick; both figures are one syscall each.</summary>
+        public static void SampleCpuRam()
+        {
+            long idle, kernel, user;
+            if (GetSystemTimes(out idle, out kernel, out user))
+            {
+                long total = kernel + user;
+                if (_prevCpuTotal > 0)
+                {
+                    long dTotal = total - _prevCpuTotal;
+                    long dIdle = idle - _prevIdle;
+                    if (dTotal > 0) CpuPercent = 100.0 * (dTotal - dIdle) / dTotal;
+                }
+                _prevCpuTotal = total;
+                _prevIdle = idle;
+            }
+
+            var msi = new MemoryStatusEx();
+            msi.dwLength = (uint)Marshal.SizeOf(typeof(MemoryStatusEx));
+            if (GlobalMemoryStatusEx(ref msi) && msi.ullTotalPhys > 0)
+                RamPercent = 100.0 * (msi.ullTotalPhys - msi.ullAvailPhys) / msi.ullTotalPhys;
+        }
+
+        public static void StartGpuPoll()
+        {
+            _gpuStop = false;
+            _gpuThread = new System.Threading.Thread(GpuLoop);
+            _gpuThread.IsBackground = true;
+            _gpuThread.Start();
+        }
+
+        public static void StopGpuPoll() { _gpuStop = true; }
+
+        static void GpuLoop()
+        {
+            while (!_gpuStop)
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo("nvidia-smi",
+                        "--query-gpu=utilization.gpu,memory.used,memory.total --format=csv,noheader,nounits")
+                    {
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        RedirectStandardOutput = true,
+                    };
+                    using (var p = Process.Start(psi))
+                    {
+                        if (!p.WaitForExit(8000))
+                        {
+                            // a wedged driver call must not stall the loop forever
+                            try { p.Kill(); } catch { }
+                            GpuPercent = null;
+                            VramPercent = null;
+                        }
+                        else
+                        {
+                            ParseGpu(p.StandardOutput.ReadToEnd());
+                        }
+                    }
+                }
+                catch
+                {
+                    GpuPercent = null;
+                    VramPercent = null;
+                }
+                // 2s cadence, slept in slices so StopGpuPoll ends the loop promptly
+                for (int i = 0; i < 20 && !_gpuStop; i++) System.Threading.Thread.Sleep(100);
+            }
+        }
+
+        static void ParseGpu(string text)
+        {
+            // one line per GPU ("util, memUsed, memTotal"); the meters show the
+            // first card — the one basalt's default GPU 0 maps to
+            foreach (string line in text.Split('\n'))
+            {
+                string[] parts = line.Split(',');
+                if (parts.Length < 3) continue;
+                double util, used, total;
+                if (double.TryParse(parts[0], out util)
+                    && double.TryParse(parts[1], out used)
+                    && double.TryParse(parts[2], out total) && total > 0)
+                {
+                    GpuPercent = util;
+                    VramPercent = 100.0 * used / total;
+                    return;
+                }
+            }
+        }
+    }
+
     /// <summary>Geist / Geist Mono — the two families the basalt dashboard sets
     /// its type in (serve/web/app.css: --font-sans / --font-mono). The web build
     /// ships them as woff2 variable fonts, which GDI+ cannot read, so the static
@@ -1693,6 +1824,87 @@ namespace SaltLauncer
         }
     }
 
+    /// <summary>One usage meter for the top strip: a capsule pill whose left end
+    /// carries the caption and the percentage in ink, the rest a track filled
+    /// proportionally with the meter's accent. A null value (no data — e.g. GPU
+    /// on a machine without nvidia-smi) reads "—" over an empty track.</summary>
+    internal sealed class PillMeter : Control
+    {
+        readonly string _caption;
+        readonly Color _ink;
+        readonly Font _capFont, _valFont;
+        double? _value;
+        string _label = "—";
+
+        public PillMeter(string caption, Color ink)
+        {
+            _caption = caption;
+            _ink = ink;
+            _capFont = new Font(Fonts.Sans, 8f);
+            _valFont = new Font(Fonts.MonoMed, 9f);
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Bg;
+        }
+
+        public void SetValue(double? pct)
+        {
+            // repaint only when the printed figure changes — sub-percent drift
+            // (60.4 → 60.6) would otherwise invalidate every second for nothing
+            string label = pct.HasValue ? ((int)Math.Round(pct.Value)) + "%" : "—";
+            if (label == _label) return;
+            _value = pct;
+            _label = label;
+            Invalidate();
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            int w = Width, h = Height;
+            if (w <= 4 || h <= 4) return;
+
+            // capsule track: one step up from the surface, the ink the inputs wear
+            using (var track = Ui.Rounded(new Rectangle(0, 0, w - 1, h - 1), h / 2))
+            using (var tb = new SolidBrush(Theme.Field))
+                g.FillPath(tb, track);
+
+            // fixed label zone — caption left, percentage right-aligned before the
+            // track — so the fill start never jumps as the digits change width
+            const int capX = 9, capW = 32, valW = 34;
+            int trackX = capX + capW + valW + 6;
+            if (w - 5 - trackX < 6) return;   // too narrow for a meaningful track
+
+            double? v = _value;
+            if (v.HasValue)
+            {
+                double frac = v.Value / 100.0;
+                if (frac < 0) frac = 0;
+                if (frac > 1) frac = 1;
+                int fw = (int)Math.Round(frac * (w - 5 - trackX));
+                if (fw > 0)
+                {
+                    // Ui.Rounded does not clamp the radius: a sliver of fill would
+                    // fold its arcs into each other, so shrink it with the width
+                    int rad = Math.Min(h / 2, fw / 2);
+                    if (rad < 1) rad = 1;
+                    using (var fill = Ui.Rounded(new Rectangle(trackX, 0, fw, h - 1), rad))
+                    using (var fb = new SolidBrush(_ink))
+                        g.FillPath(fb, fill);
+                }
+            }
+
+            TextRenderer.DrawText(g, _caption, _capFont,
+                new Rectangle(capX, 0, capW, h), Theme.Muted,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+            TextRenderer.DrawText(g, _label, _valFont,
+                new Rectangle(capX + capW, 0, valW, h), v.HasValue ? Theme.Text : Theme.Muted,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+
     /// <summary>"Advanced" window: every basalt serve option, the claude launch
     /// options, and the command preview. Basalt controls are locked (with a note)
     /// while basalt is running; the claude ones stay editable — claude launches
@@ -1940,6 +2152,7 @@ namespace SaltLauncer
         Label lblStatus, lblSub, lblUptime;
         Label lblTpsBig, lblPrefillVal, lblTokVal, lblCtxVal, lblReqVal;
         CtxBar _ctxBar;
+        PillMeter _mCpu, _mGpu, _mVram, _mRam;
         Label lblModel, lblEndpoint;
         Label lblFooter, lblHeart;
         RoundedButton btnToggle, btnAdvanced, btnCldBrowse, btnCldLaunch, btnOpen;
@@ -1973,8 +2186,8 @@ namespace SaltLauncer
         public MainForm()
         {
             Text = "SaltLauncer";
-            ClientSize = new Size(730, 357);
-            MinimumSize = new Size(730, 340);
+            ClientSize = new Size(730, 387);
+            MinimumSize = new Size(730, 370);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font(Fonts.Sans, 9f);
             BackColor = Theme.Bg;
@@ -1995,7 +2208,33 @@ namespace SaltLauncer
 
             _adv = new AdvancedForm();
 
-            // ---- row 0: ✳ SaltLauncer ······························ status ----
+            // ---- row 0: CPU · GPU · VRAM · RAM — capsule usage meters in the reference
+            // style: name and percentage inside at the left, accent fill over a
+            // dark track ----
+            _mCpu = new PillMeter("CPU", Theme.Orange);
+            _mGpu = new PillMeter("GPU", Theme.Amber);
+            _mVram = new PillMeter("VRAM", Theme.SlotInk);
+            _mRam = new PillMeter("RAM", Theme.Green);
+            var pnlMeters = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = Theme.Bg };
+            pnlMeters.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            for (int i = 0; i < 4; i++)
+                pnlMeters.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25f));
+            // TLP gives children their preferred size unless they dock: the
+            // meters must fill their cell or they lay out as 0×0
+            _mCpu.Dock = DockStyle.Fill;
+            _mGpu.Dock = DockStyle.Fill;
+            _mVram.Dock = DockStyle.Fill;
+            _mRam.Dock = DockStyle.Fill;
+            _mCpu.Margin = new Padding(0, 0, 4, 0);
+            _mGpu.Margin = new Padding(0, 0, 4, 0);
+            _mVram.Margin = new Padding(0, 0, 4, 0);
+            _mRam.Margin = new Padding(0);
+            pnlMeters.Controls.Add(_mCpu, 0, 0);
+            pnlMeters.Controls.Add(_mGpu, 1, 0);
+            pnlMeters.Controls.Add(_mVram, 2, 0);
+            pnlMeters.Controls.Add(_mRam, 3, 0);
+
+            // ---- row 1: ✳ SaltLauncer ······························ status ----
             var pnlHeader = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             var iconStar = new StarIcon { Location = new Point(1, 8) };
             var lblTitle = Ui.Lbl("SaltLauncer", new Font(Fonts.Sans, 11.5f, FontStyle.Bold), Theme.Text);
@@ -2016,7 +2255,7 @@ namespace SaltLauncer
             pnlHeader.Controls.Add(iconStar);
             pnlHeader.Controls.Add(lblTitle);
 
-            // ---- row 1: model name [Start/Stop] — the toggle rides beside the
+            // ---- row 2: model name [Start/Stop] — the toggle rides beside the
             // name, left-packed like the basalt dashboard's Unload pill ----
             lblModel = new Label
             {
@@ -2039,7 +2278,7 @@ namespace SaltLauncer
             pnlModel.Controls.Add(btnToggle, 1, 0);
             var pnlRuleTop = Ui.Rule();
 
-            // ---- row 3: hero figure — the basalt dashboard's oversized cream number ----
+            // ---- row 4: hero figure — the basalt dashboard's oversized cream number ----
             lblTpsBig = Ui.Lbl("—", new Font(Fonts.MonoMed, 48f), Theme.Muted);
             lblTpsBig.Margin = new Padding(0);
             var lblUnit = Ui.Lbl("tok/s", new Font(Fonts.Mono, 11f), Theme.Muted);
@@ -2057,7 +2296,7 @@ namespace SaltLauncer
             pnlHero.Controls.Add(lblTpsBig, 0, 0);
             pnlHero.Controls.Add(lblUnit, 1, 0);
 
-            // ---- row 4: 1 slot · busy (steel blue, as the basalt dashboard) ······················ up 00:31:18 ----
+            // ---- row 5: 1 slot · busy (steel blue, as the basalt dashboard) ······················ up 00:31:18 ----
             lblSub = new Label
             {
                 Text = "",
@@ -2078,11 +2317,11 @@ namespace SaltLauncer
             pnlSub.Controls.Add(lblSub, 0, 0);
             pnlSub.Controls.Add(lblUptime, 1, 0);
 
-            // ---- row 5: throughput sparkline ----
+            // ---- row 6: throughput sparkline ----
             _spark = new Sparkline { Dock = DockStyle.Fill };
             var pnlRuleMid = Ui.Rule();
 
-            // ---- row 8: PREFILL last request ···························· value ----
+            // ---- row 9: PREFILL last request ···························· value ----
             var lblPrefillCap = new TrackedLabel("PREFILL", Ui.SectionCap, Theme.Muted);
             lblPrefillCap.Margin = new Padding(0, 2, 0, 0);
             var lblPrefillSub = Ui.Lbl("last request", new Font(Fonts.Mono, 9f), Theme.SlotInk);
@@ -2108,7 +2347,7 @@ namespace SaltLauncer
             pnlPrefill.Controls.Add(lblPrefillSub, 1, 0);
             pnlPrefill.Controls.Add(lblPrefillVal, 3, 0);
 
-            // ---- row 9: used tokens ··························· context ··························· requests ----
+            // ---- row 10: used tokens ··························· context ··························· requests ----
             var lblTokCap = Ui.Lbl("used tokens", Ui.FieldCap, Theme.Muted);
             lblTokCap.Margin = new Padding(0, 6, 0, 0);
             // Cream is the hero figure's ink and only the hero's. A second cream
@@ -2170,7 +2409,7 @@ namespace SaltLauncer
             pnlLauncher.Controls.Add(btnAdvanced, 3, 0);
             pnlHero.Controls.Add(pnlLauncher, 3, 0);
 
-            // ---- row 10: endpoint ······································· open ----
+            // ---- row 11: endpoint ······································· open ----
             lblEndpoint = new Label
             {
                 Text = "not running",
@@ -2197,7 +2436,7 @@ namespace SaltLauncer
             // Without it the two halves read as one undifferentiated column. ----
             var pnlRule = Ui.Rule();
 
-            // ---- row 11: last server line ··········································· ♥ ----
+            // ---- row 12: last server line ··········································· ♥ ----
             // The basalt dashboard closes with one monospace line of raw server log;
             // this mirrors the newest non-error line. Error lines stay in the silent
             // buffer and never reach the footer.
@@ -2228,11 +2467,12 @@ namespace SaltLauncer
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 12,
+                RowCount = 13,
                 BackColor = Theme.Bg,
                 Padding = new Padding(14, 6, 14, 4),
             };
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));  // usage meters
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));  // header
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));  // model · toggle
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 5));   // rule
@@ -2245,18 +2485,19 @@ namespace SaltLauncer
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 5));   // rule
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));  // endpoint
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 21));  // footer line
-            root.Controls.Add(pnlHeader, 0, 0);
-            root.Controls.Add(pnlModel, 0, 1);
-            root.Controls.Add(pnlRuleTop, 0, 2);
-            root.Controls.Add(pnlHero, 0, 3);
-            root.Controls.Add(pnlSub, 0, 4);
-            root.Controls.Add(_spark, 0, 5);
-            root.Controls.Add(pnlRuleMid, 0, 6);
-            root.Controls.Add(pnlPrefill, 0, 7);
-            root.Controls.Add(pnlTok, 0, 8);
-            root.Controls.Add(pnlRule, 0, 9);
-            root.Controls.Add(pnlEndpoint, 0, 10);
-            root.Controls.Add(pnlFooter, 0, 11);
+            root.Controls.Add(pnlMeters, 0, 0);
+            root.Controls.Add(pnlHeader, 0, 1);
+            root.Controls.Add(pnlModel, 0, 2);
+            root.Controls.Add(pnlRuleTop, 0, 3);
+            root.Controls.Add(pnlHero, 0, 4);
+            root.Controls.Add(pnlSub, 0, 5);
+            root.Controls.Add(_spark, 0, 6);
+            root.Controls.Add(pnlRuleMid, 0, 7);
+            root.Controls.Add(pnlPrefill, 0, 8);
+            root.Controls.Add(pnlTok, 0, 9);
+            root.Controls.Add(pnlRule, 0, 10);
+            root.Controls.Add(pnlEndpoint, 0, 11);
+            root.Controls.Add(pnlFooter, 0, 12);
             Controls.Add(root);
 
             // ---- wiring ----
@@ -2318,6 +2559,7 @@ namespace SaltLauncer
             _tick.Interval = 1000;
             _tick.Tick += Tick;
             _tick.Enabled = true;
+            SysInfo.StartGpuPoll();
             FormClosing += FormClosing_Handler;
         }
 
@@ -2968,6 +3210,11 @@ namespace SaltLauncer
 
         void Tick(object sender, EventArgs e)
         {
+            SysInfo.SampleCpuRam();
+            _mCpu.SetValue(SysInfo.CpuPercent);
+            _mGpu.SetValue(SysInfo.GpuPercent);
+            _mVram.SetValue(SysInfo.VramPercent);
+            _mRam.SetValue(SysInfo.RamPercent);
             if (_running)
             {
                 TimeSpan up = DateTime.Now - _procStart;
@@ -3006,6 +3253,7 @@ namespace SaltLauncer
                 _saveX = Left;
                 _saveY = Top;
             }
+            SysInfo.StopGpuPoll();
             SaveSettings();
         }
     }
