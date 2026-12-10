@@ -591,9 +591,10 @@ namespace SaltLauncer
 
     /// <summary>Live figures for the top usage meters. CPU and RAM come from two
     /// kernel32 calls on the UI thread (one syscall each, once a second); GPU and
-    /// VRAM come from nvidia-smi on a background thread at a 2s cadence — spawning
-    /// the process every second is noisy, and the figures move slower than that
-    /// anyway. Windows has no vendor-neutral one-call GPU API, and basalt is
+    /// VRAM come from nvidia-smi on a background thread at the same once-a-second
+    /// cadence — a spawn per second is cheap, and the pills ease their fills
+    /// toward each new reading, so the strip breathes between samples instead of
+    /// snapping. Windows has no vendor-neutral one-call GPU API, and basalt is
     /// CUDA-only, so an NVIDIA-only source is honest here: any other machine
     /// simply shows "—".</summary>
     internal static class SysInfo
@@ -694,8 +695,8 @@ namespace SaltLauncer
                     GpuPercent = null;
                     VramPercent = null;
                 }
-                // 2s cadence, slept in slices so StopGpuPoll ends the loop promptly
-                for (int i = 0; i < 20 && !_gpuStop; i++) System.Threading.Thread.Sleep(100);
+                // 1s cadence, slept in slices so StopGpuPoll ends the loop promptly
+                for (int i = 0; i < 10 && !_gpuStop; i++) System.Threading.Thread.Sleep(100);
             }
         }
 
@@ -1833,7 +1834,9 @@ namespace SaltLauncer
         readonly string _caption;
         readonly Color _ink;
         readonly Font _capFont, _valFont;
-        double? _value;
+        readonly Timer _anim = new Timer();
+        double? _target;
+        double _shown;
         string _label = "—";
 
         public PillMeter(string caption, Color ink)
@@ -1842,6 +1845,8 @@ namespace SaltLauncer
             _ink = ink;
             _capFont = new Font(Fonts.Sans, 8f);
             _valFont = new Font(Fonts.MonoMed, 9f);
+            _anim.Interval = 50;
+            _anim.Tick += AnimStep;
             DoubleBuffered = true;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
                 | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -1850,12 +1855,45 @@ namespace SaltLauncer
 
         public void SetValue(double? pct)
         {
-            // repaint only when the printed figure changes — sub-percent drift
-            // (60.4 → 60.6) would otherwise invalidate every second for nothing
-            string label = pct.HasValue ? ((int)Math.Round(pct.Value)) + "%" : "—";
-            if (label == _label) return;
-            _value = pct;
-            _label = label;
+            _target = pct;
+            if (!pct.HasValue)
+            {
+                _shown = 0;
+                _anim.Enabled = false;
+                if (_label != "—") { _label = "—"; Invalidate(); }
+                return;
+            }
+            // ease the fill toward the new reading instead of jumping: the strip
+            // should breathe, not snap. Idle ticks leave the timer off.
+            if (Math.Abs(_shown - pct.Value) >= 0.5)
+            {
+                _anim.Enabled = true;
+            }
+            else
+            {
+                // settled (or within rounding of) the target — print the figure
+                // directly rather than spinning the timer up for a sub-half step
+                _shown = pct.Value;
+                string label = ((int)Math.Round(_shown)) + "%";
+                if (label != _label) { _label = label; Invalidate(); }
+            }
+        }
+
+        void AnimStep(object sender, EventArgs e)
+        {
+            double? t = _target;
+            if (!t.HasValue) { _anim.Enabled = false; return; }
+            double diff = t.Value - _shown;
+            if (Math.Abs(diff) < 0.5)
+            {
+                _shown = t.Value;
+                _anim.Enabled = false;   // idle until the next reading moves it
+            }
+            else
+            {
+                _shown += diff * 0.3;   // ~90% of the gap closed in four ticks
+            }
+            _label = ((int)Math.Round(_shown)) + "%";
             Invalidate();
         }
 
@@ -1877,10 +1915,11 @@ namespace SaltLauncer
             int trackX = capX + capW + valW + 6;
             if (w - 5 - trackX < 6) return;   // too narrow for a meaningful track
 
-            double? v = _value;
+            double? v = _target;
             if (v.HasValue)
             {
-                double frac = v.Value / 100.0;
+                // fill eases with _shown; the figure it prints eases with it too
+                double frac = _shown / 100.0;
                 if (frac < 0) frac = 0;
                 if (frac > 1) frac = 1;
                 int fw = (int)Math.Round(frac * (w - 5 - trackX));

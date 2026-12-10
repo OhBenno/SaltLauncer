@@ -24,8 +24,9 @@ instances; see Build below).
 - **CPU · GPU · VRAM · RAM meters** — four capsule pills across the very top:
   name and percentage inside at the left, accent fill over a dark track. CPU
   and RAM sample once a second (`GetSystemTimes`, `GlobalMemoryStatusEx`);
-  GPU and VRAM poll `nvidia-smi` every two seconds on a background thread and
-  read `—` where no NVIDIA driver answers.
+  GPU and VRAM poll `nvidia-smi` once a second on a background thread and read
+  `—` where no NVIDIA driver answers. The fills ease toward each new reading
+  over ~200ms instead of snapping, so the strip breathes between samples.
 - **✳ SaltLauncer · status** — a drawn eight-spoke asterisk beside the title; the status
   word, top right, always paired with its colour: `starting…` (amber) → `ready · idle`
   (green) → `generating` (orange, a live line within the last 15s) → `stopped` /
