@@ -587,15 +587,6 @@ namespace SaltLauncer
         public static readonly Color SlotInk = Color.FromArgb(122, 152, 176); // #7a98b0 slot · busy line
         public static readonly Color BtnBorder = Color.FromArgb(79, 79, 79);  // #4f4f4f neutral button edge
         public static readonly Color FieldFocus = Color.FromArgb(112, 112, 112); // focused/hover field edge
-
-        // Advanced window — the one light surface. Same roles re-valued for a white
-        // sheet: inputs stay white and let their border draw the box, the amber note
-        // drops to a bronze that keeps its hue but reads on white.
-        public static readonly Color LightBg = Color.White;                   // #ffffff surface
-        public static readonly Color LightText = Color.FromArgb(25, 25, 25);  // #191919 primary ink
-        public static readonly Color LightMuted = Color.FromArgb(96, 96, 96); // #606060 secondary ink
-        public static readonly Color LightAmber = Color.FromArgb(153, 102, 0); // #996600 warning on white
-        public static readonly Color LightHover = Color.FromArgb(236, 236, 236); // #ececec button hover
     }
 
     /// <summary>Geist / Geist Mono — the two families the basalt dashboard sets
@@ -715,9 +706,17 @@ namespace SaltLauncer
                 int on = 1;
                 if (DwmSetWindowAttribute(f.Handle, 20, ref on, 4) != 0)
                     DwmSetWindowAttribute(f.Handle, 19, ref on, 4);
+                // The system's "show accent colour on title bars" setting can
+                // repaint an active window's caption over the immersive-dark
+                // attribute at any time; the explicit caption colour (Win11
+                // 22000+) pins the bar to the dashboard grey regardless of when
+                // DWM composes or repaints it.
+                int caption = 0x002B2B2B;   // the main window's caption grey (BGR-symmetric)
+                DwmSetWindowAttribute(f.Handle, 35, ref caption, 4);
             }
             catch { }
         }
+
 
         public static Label Lbl(string text, Font font, Color fore)
         {
@@ -751,79 +750,37 @@ namespace SaltLauncer
 
         public static TextBox Box(int width, string text)
         {
-            return Box(width, text, Theme.Field, Theme.Text);
-        }
-
-        public static TextBox Box(int width, string text, Color back, Color fore)
-        {
             return new TextBox
             {
                 Width = width,
                 Text = text,
-                BackColor = back,
-                ForeColor = fore,
+                BackColor = Theme.Field,
+                ForeColor = Theme.Text,
                 BorderStyle = BorderStyle.FixedSingle,
             };
         }
 
-        public static ComboBox Combo(string[] items, int width, string selected)
-        {
-            return Combo(items, width, selected, Theme.Field, Theme.Text);
-        }
-
-        public static ComboBox Combo(string[] items, int width, string selected, Color back, Color fore)
-        {
-            var c = new ComboBox
-            {
-                Width = width,
-                DropDownStyle = ComboBoxStyle.DropDownList,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = back,
-                ForeColor = fore,
-            };
-            c.Items.AddRange(items);
-            int idx = Array.IndexOf(items, selected);
-            c.SelectedIndex = idx >= 0 ? idx : 0;
-            return c;
-        }
-
-        public static Button Btn(string text, Color accent)
-        {
-            return Btn(text, accent, Theme.Bg, Color.FromArgb(38, 38, 38));
-        }
-
-        public static Button Btn(string text, Color accent, Color back, Color hover)
-        {
-            var b = new Button
-            {
-                Text = text,
-                AutoSize = true,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = back,
-                ForeColor = accent,
-                Padding = new Padding(10, 3, 10, 3),
-            };
-            b.FlatAppearance.BorderSize = 1;
-            b.FlatAppearance.BorderColor = accent;
-            b.FlatAppearance.MouseOverBackColor = hover;
-            return b;
-        }
-
+        /// <summary>One labelled row as a single flow item: caption, field and
+        /// trailing button travel together in one panel, so the wrapping grid can
+        /// never strand a caption at the end of a line while its field wraps to
+        /// the next.</summary>
         public static void Row(FlowLayoutPanel flow, string caption, Control a, Control b)
         {
-            Row(flow, caption, a, b, Theme.Muted, Theme.Bg);
-        }
-
-        public static void Row(FlowLayoutPanel flow, string caption, Control a, Control b, Color fore, Color back)
-        {
+            var row = new Panel { BackColor = Theme.Bg, Margin = new Padding(6, 4, 3, 2) };
+            int x = 0;
             if (caption.Length > 0)
             {
-                var l = Lbl(caption, new Font(Fonts.Sans, 9f), fore, back);
-                l.Margin = new Padding(6, 7, 3, 3);
-                flow.Controls.Add(l);
+                // The dashboard's field-caption style (used tokens · context ·
+                // requests): regular Geist at the caption size, muted ink.
+                var l = Lbl(caption, FieldCap, Theme.Muted);
+                l.Location = new Point(0, Math.Max(0, (26 - l.PreferredHeight) / 2));
+                row.Controls.Add(l);
+                x = l.PreferredWidth + 3;
             }
-            if (a != null) { a.Margin = new Padding(3, 4, 3, 3); flow.Controls.Add(a); }
-            if (b != null) { b.Margin = new Padding(3, 4, 3, 3); flow.Controls.Add(b); }
+            if (a != null) { a.Location = new Point(x, 0); x += a.Width + 3; row.Controls.Add(a); }
+            if (b != null) { b.Location = new Point(x, 0); x += b.Width; row.Controls.Add(b); }
+            row.Size = new Size(x, 26);
+            flow.Controls.Add(row);
         }
 
         /// <summary>A full-width hairline divider — the basalt dashboard separates
@@ -949,33 +906,34 @@ namespace SaltLauncer
         protected override void OnEnabledChanged(EventArgs e) { base.OnEnabledChanged(e); Invalidate(); }
     }
 
-    /// <summary>Modern stand-in for the native folder ComboBox the launcher row
-    /// used to carry: a rounded dark field with a hairline border and a chevron
-    /// button, over a custom-drawn popup list (FolderPopup) instead of the
-    /// system list the native control drops down. The field stays editable, so
-    /// a path can always be typed whole, and typing filters the recent-folder
-    /// history live, browser-address-bar style. The chevron flips and takes the
-    /// accent ink while the list is open.</summary>
-    internal sealed class FolderCombo : Control
+    /// <summary>Rounded dark field with a hairline border and a chevron button,
+    /// over a custom-drawn popup list (ListPopup) instead of the system list the
+    /// native ComboBox drops down — shared by the launcher row's folder field
+    /// and the Advanced window's option lists (which re-value the sheet's
+    /// Caption/Glyphs/EmptyText cosmetics). The field stays editable, so a path
+    /// or value can always be typed whole, and typing filters the list live,
+    /// browser-address-bar style. The chevron flips and takes the accent ink
+    /// while the list is open.</summary>
+    internal sealed class ListCombo : Control
     {
         const int Radius = 5;
-        const int ArrowW = 24;   // chevron hit strip at the right edge
+        const int ArrowW = 20;   // chevron hit strip at the right edge
         const int FieldH = 26;
         const int WM_LBUTTONDOWN = 0x0201;
 
         readonly TextBox _txt;
-        readonly FolderPopup _popup;
+        readonly ListPopup _popup;
         readonly OutsideClickFilter _filter;
         bool _hoverArrow;
         bool _settingText;
 
         // Control defines a TextChanged too; this control raises its own, and
-        // every consumer here sees the FolderCombo-typed member.
+        // every consumer here sees the ListCombo-typed member.
         public new event EventHandler TextChanged;
 
-        public FolderCombo()
+        public ListCombo()
         {
-            _popup = new FolderPopup();
+            _popup = new ListPopup();
             _popup.Combo = this;
             _filter = new OutsideClickFilter(this);
 
@@ -1022,6 +980,12 @@ namespace SaltLauncer
 
         public void SetItems(string[] items) { _popup.SetItems(items); }
 
+        // Sheet cosmetics, forwarded to the popup: the folder field keeps its
+        // RECENT caption and folder glyphs; an option list drops both.
+        public string Caption { get { return _popup.Caption; } set { _popup.Caption = value; } }
+        public bool Glyphs { get { return _popup.Glyphs; } set { _popup.Glyphs = value; } }
+        public string EmptyText { get { return _popup.EmptyText; } set { _popup.EmptyText = value; } }
+
         public void TogglePopup()
         {
             if (_popup.Visible) ClosePopup();
@@ -1031,7 +995,12 @@ namespace SaltLauncer
         void OpenList()
         {
             if (_popup.Visible) return;
-            _popup.Filter(Text);
+            // Drop down the full history, not a filter on the field's text:
+            // the field carries the whole current path, so filtering the
+            // sheet by it hid every other recent folder — the list showed at
+            // most the folder already typed in. Narrowing is the typing
+            // path's job; TextChanged filters live as keys land.
+            _popup.Filter("");
             ShowPopupCore();
         }
 
@@ -1110,7 +1079,10 @@ namespace SaltLauncer
             // OnSizeChanged can fire from the ctor's Height set, before _txt exists
             if (_txt == null) return;
             int h = _txt.PreferredHeight;
-            _txt.SetBounds(9, Math.Max(0, (Height - h) / 2), Width - ArrowW - 14, h);
+            // The field keeps room for the longest value each list carries
+            // ("dynamic" in Geist 9.5f is 59px): chevron strip plus a small
+            // inset, no more — a narrow option field was clipping its own text.
+            _txt.SetBounds(7, Math.Max(0, (Height - h) / 2), Width - ArrowW - 10, h);
         }
 
         protected override void OnSizeChanged(EventArgs e)
@@ -1179,8 +1151,8 @@ namespace SaltLauncer
         /// <summary>Closes the list when a click lands anywhere outside it.</summary>
         sealed class OutsideClickFilter : IMessageFilter
         {
-            readonly FolderCombo _c;
-            public OutsideClickFilter(FolderCombo c) { _c = c; }
+            readonly ListCombo _c;
+            public OutsideClickFilter(ListCombo c) { _c = c; }
             public bool PreFilterMessage(ref Message m)
             {
                 if (m.Msg == WM_LBUTTONDOWN && m.HWnd != _c._popup.Handle)
@@ -1190,12 +1162,14 @@ namespace SaltLauncer
         }
     }
 
-    /// <summary>The folder dropdown's list sheet: a borderless top-level window
-    /// drawn in the dashboard's dark — rounded hairline border, a small caption,
-    /// folder glyphs, hover and keyboard shading with an orange accent bar —
-    /// filtered live against what the field shows. It never activates on
-    /// click (WS_EX_NOACTIVATE), so the caret stays in the field.</summary>
-    internal sealed class FolderPopup : Form
+    /// <summary>The dropdown's list sheet: a borderless top-level window
+    /// drawn in the dashboard's dark — rounded hairline border, hover and
+    /// keyboard shading with an orange accent bar — filtered live against what
+    /// the field shows. The caption, folder glyphs and empty-list line are
+    /// per-use cosmetics: the folder field keeps all three, an option list
+    /// drops the caption band and glyphs. It never activates on click
+    /// (WS_EX_NOACTIVATE), so the caret stays in the field.</summary>
+    internal sealed class ListPopup : Form
     {
         const int Radius = 5;
         const int RowH = 26;
@@ -1204,18 +1178,27 @@ namespace SaltLauncer
         readonly Font _cap = new Font(Fonts.Sans, 7.5f);
         readonly Font _row = new Font(Fonts.Sans, 9.5f);
 
-        FolderCombo _combo;
+        // Sheet cosmetics — the folder field's defaults. A null Caption drops
+        // the band entirely and starts the rows at the top edge.
+        public string Caption = "RECENT";
+        public bool Glyphs = true;
+        public string EmptyText = "no matching folders";
+
+        ListCombo _combo;
         readonly List<string> _items = new List<string>();
         readonly List<string> _shown = new List<string>();
         int _sel = -1;
 
-        public FolderCombo Combo
+        public ListCombo Combo
         {
             get { return _combo; }
             set { _combo = value; }
         }
 
-        public FolderPopup()
+        /// <summary>Height the caption band takes; a null caption → no band.</summary>
+        int CaptionH { get { return Caption == null ? 0 : CapH; } }
+
+        public ListPopup()
         {
             FormBorderStyle = FormBorderStyle.None;
             ShowInTaskbar = false;
@@ -1287,8 +1270,8 @@ namespace SaltLauncer
 
         int RowAt(int y)
         {
-            if (_shown.Count == 0 || y < CapH) return -1;
-            int i = (y - CapH) / RowH;
+            if (_shown.Count == 0 || y < CaptionH) return -1;
+            int i = (y - CaptionH) / RowH;
             return i < _shown.Count ? i : -1;
         }
 
@@ -1296,7 +1279,7 @@ namespace SaltLauncer
         {
             int rows = _shown.Count == 0 ? 1 : _shown.Count;
             Width = Math.Min(Math.Max(_combo.Width, 240), 460);
-            Height = CapH + rows * RowH + 6;
+            Height = CaptionH + rows * RowH + 6;
             Point p = _combo.PointToScreen(new Point(0, _combo.Height + 3));
             Rectangle va = SystemInformation.VirtualScreen;
             if (p.Y + Height > va.Bottom)   // near the screen bottom: flip above
@@ -1347,14 +1330,15 @@ namespace SaltLauncer
             using (var fb = new SolidBrush(Theme.Field))
                 g.FillRectangle(fb, ClientRectangle);
 
-            TextRenderer.DrawText(g, "RECENT", _cap, new Rectangle(10, 4, Width - 20, CapH - 8),
-                Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter
-                | TextFormatFlags.NoPrefix);
+            if (Caption != null)
+                TextRenderer.DrawText(g, Caption, _cap, new Rectangle(10, 4, Width - 20, CapH - 8),
+                    Theme.Muted, TextFormatFlags.Left | TextFormatFlags.VerticalCenter
+                    | TextFormatFlags.NoPrefix);
 
             if (_shown.Count == 0)
             {
-                TextRenderer.DrawText(g, "no matching folders", _row,
-                    new Rectangle(10, CapH, Width - 20, RowH), Theme.Muted,
+                TextRenderer.DrawText(g, EmptyText, _row,
+                    new Rectangle(10, CaptionH, Width - 20, RowH), Theme.Muted,
                     TextFormatFlags.Left | TextFormatFlags.VerticalCenter
                     | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
             }
@@ -1362,7 +1346,7 @@ namespace SaltLauncer
             {
                 for (int i = 0; i < _shown.Count; i++)
                 {
-                    Rectangle rr = new Rectangle(4, CapH + i * RowH, Width - 8, RowH);
+                    Rectangle rr = new Rectangle(4, CaptionH + i * RowH, Width - 8, RowH);
                     bool hot = i == _sel;
                     if (hot)
                     {
@@ -1371,10 +1355,15 @@ namespace SaltLauncer
                         using (var ab = new SolidBrush(Theme.Orange))
                             g.FillRectangle(ab, new Rectangle(rr.Left, rr.Top + 4, 2, rr.Height - 8));
                     }
-                    DrawFolder(g, new Rectangle(rr.Left + 7, rr.Top + (RowH - 10) / 2, 14, 10),
-                        hot ? Theme.Text : Theme.Muted);
+                    int tx = rr.Left + 10;
+                    if (Glyphs)
+                    {
+                        DrawFolder(g, new Rectangle(rr.Left + 7, rr.Top + (RowH - 10) / 2, 14, 10),
+                            hot ? Theme.Text : Theme.Muted);
+                        tx = rr.Left + 30;
+                    }
                     TextRenderer.DrawText(g, _shown[i], _row,
-                        new Rectangle(rr.Left + 30, rr.Top, rr.Width - 36, rr.Height),
+                        new Rectangle(tx, rr.Top, rr.Right - tx - 6, rr.Height),
                         Theme.Text,
                         TextFormatFlags.Left | TextFormatFlags.VerticalCenter
                         | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine
@@ -1704,16 +1693,19 @@ namespace SaltLauncer
         }
     }
 
-    /// <summary>"Advanced" window: every basalt serve option plus the command preview.
-    /// Option controls are locked (with a note) while basalt is running.</summary>
+    /// <summary>"Advanced" window: every basalt serve option, the claude launch
+    /// options, and the command preview. Basalt controls are locked (with a note)
+    /// while basalt is running; the claude ones stay editable — claude launches
+    /// independently of the server.</summary>
     internal sealed class AdvancedForm : Form
     {
         public TextBox TxtDir, TxtMaxCtx, TxtHost, TxtPort, TxtGpu, TxtExtra, TxtPreview;
-        public ComboBox CmbModel, CmbKv, CmbPle, CmbVision, CmbGpuMode;
+        public TextBox TxtApiKey, TxtAuthToken, TxtCldExtra;   // claude launch options
+        public ListCombo CmbModel, CmbKv, CmbPle, CmbVision, CmbGpuMode;
         public CheckBox ChkRequestLines;
 
         Label lblNote;
-        Button btnBrowseDir, btnBrowseModel;
+        RoundedButton btnBrowseDir, btnBrowseModel;
 
         public event EventHandler Changed;
 
@@ -1725,89 +1717,93 @@ namespace SaltLauncer
 
         public AdvancedForm()
         {
-            Text = "Basalt options";
+            Text = "Options";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(540, 372);
+            ClientSize = new Size(540, 448);
+            // The dashboard's dress throughout: same surface, inks, Geist faces,
+            // rounded pills and dropdowns the main window carries.
             Font = new Font(Fonts.Sans, 9f);
-            BackColor = Theme.LightBg;
-            ForeColor = Theme.LightText;
+            BackColor = Theme.Bg;
+            ForeColor = Theme.Text;
+            Load += delegate { Ui.DarkTitleBar(this); };
+            Activated += delegate { Ui.DarkTitleBar(this); };
+            try { Icon = MainForm.LoadAppIcon(); } catch { }
 
-            TxtDir = Ui.Box(280, @"d:\ai\basalt", Theme.LightBg, Theme.LightText);
-            TxtMaxCtx = Ui.Box(70, "153600", Theme.LightBg, Theme.LightText);
-            TxtHost = Ui.Box(90, "127.0.0.1", Theme.LightBg, Theme.LightText);
-            TxtPort = Ui.Box(60, "8080", Theme.LightBg, Theme.LightText);
-            TxtGpu = Ui.Box(50, "", Theme.LightBg, Theme.LightText);
-            TxtExtra = Ui.Box(400, "", Theme.LightBg, Theme.LightText);
+            TxtDir = Ui.Box(280, @"d:\ai\basalt");
+            TxtMaxCtx = Ui.Box(70, "153600");
+            TxtHost = Ui.Box(90, "127.0.0.1");
+            TxtPort = Ui.Box(60, "8080");
+            TxtGpu = Ui.Box(50, "");
+            TxtExtra = Ui.Box(400, "");
+            TxtApiKey = Ui.Box(240, "");
+            TxtAuthToken = Ui.Box(100, "basalt");
+            TxtCldExtra = Ui.Box(400, "");
 
-            CmbModel = new ComboBox
-            {
-                Width = 320,
-                DropDownStyle = ComboBoxStyle.DropDown,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.LightBg,
-                ForeColor = Theme.LightText,
-            };
-            CmbModel.Text = @"models\Qwen4-35B-A3B-NVFP4.basalt";
-            CmbKv = Ui.Combo(new[] { "fp16", "int8", "nvfp4", "q4_0", "k8v4", "k8v5", "fp8" }, 80, "int8", Theme.LightBg, Theme.LightText);
-            CmbPle = Ui.Combo(new[] { "direct", "ram" }, 70, "ram", Theme.LightBg, Theme.LightText);
-            CmbVision = new ComboBox
-            {
-                Width = 80,
-                DropDownStyle = ComboBoxStyle.DropDown,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.LightBg,
-                ForeColor = Theme.LightText,
-            };
-            CmbVision.Items.AddRange(new object[] { "dynamic", "off", "cpu", "0", "1" });
-            CmbVision.Text = "dynamic";
-            CmbGpuMode = Ui.Combo(new[] { "", "peer", "split", "tensor" }, 70, "", Theme.LightBg, Theme.LightText);
+            CmbModel = OptList(new string[0], @"models\Qwen4-35B-A3B-NVFP4.basalt", 320);
+            CmbKv = OptList(new[] { "fp16", "int8", "nvfp4", "q4_0", "k8v4", "k8v5", "fp8" }, "int8", 80);
+            CmbPle = OptList(new[] { "direct", "ram" }, "ram", 76);
+            CmbVision = OptList(new[] { "dynamic", "off", "cpu", "0", "1" }, "dynamic", 94);
+            CmbGpuMode = OptList(new[] { "", "peer", "split", "tensor" }, "", 80);
             ChkRequestLines = new CheckBox
             {
                 Text = "--request-lines",
                 AutoSize = true,
                 Checked = false,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Theme.LightBg,
-                ForeColor = Theme.LightText,
+                BackColor = Theme.Bg,
+                ForeColor = Theme.Text,
             };
 
-            btnBrowseDir = Ui.Btn("…", Theme.LightMuted, Theme.LightBg, Theme.LightHover);
-            btnBrowseModel = Ui.Btn("…", Theme.LightMuted, Theme.LightBg, Theme.LightHover);
+            btnBrowseDir = new RoundedButton("…", Theme.Muted, Theme.BtnBorder);
+            btnBrowseModel = new RoundedButton("…", Theme.Muted, Theme.BtnBorder);
 
             var grid = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 WrapContents = true,
                 FlowDirection = FlowDirection.LeftToRight,
-                BackColor = Theme.LightBg,
+                BackColor = Theme.Bg,
                 Padding = new Padding(0),
                 Margin = new Padding(0),
             };
-            Ui.Row(grid, "Basalt dir:", TxtDir, btnBrowseDir, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "Model:", CmbModel, btnBrowseModel, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "Ctx:", TxtMaxCtx, null, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "KV:", CmbKv, null, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "PLE-IO:", CmbPle, null, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "Vision:", CmbVision, null, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "GPU:", TxtGpu, null, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "GPU mode:", CmbGpuMode, null, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "Host:", TxtHost, null, Theme.LightMuted, Theme.LightBg);
-            Ui.Row(grid, "Port:", TxtPort, null, Theme.LightMuted, Theme.LightBg);
-            ChkRequestLines.Margin = new Padding(6, 7, 3, 3);
+            Ui.Row(grid, "Basalt dir:", TxtDir, btnBrowseDir);
+            Ui.Row(grid, "Model:", CmbModel, btnBrowseModel);
+            Ui.Row(grid, "Ctx:", TxtMaxCtx, null);
+            Ui.Row(grid, "KV:", CmbKv, null);
+            Ui.Row(grid, "PLE-IO:", CmbPle, null);
+            Ui.Row(grid, "Vision:", CmbVision, null);
+            Ui.Row(grid, "GPU:", TxtGpu, null);
+            Ui.Row(grid, "GPU mode:", CmbGpuMode, null);
+            Ui.Row(grid, "Host:", TxtHost, null);
+            Ui.Row(grid, "Port:", TxtPort, null);
+            ChkRequestLines.Margin = new Padding(6, 4, 3, 2);
             grid.Controls.Add(ChkRequestLines);
-            Ui.Row(grid, "Extra args:", TxtExtra, null, Theme.LightMuted, Theme.LightBg);
+            Ui.Row(grid, "Extra args:", TxtExtra, null);
+
+            // claude launch options. The tracked caption breaks them from the
+            // basalt flags above (AutoSize off + wide enough that the flow must
+            // wrap here); they stay editable while basalt runs, since claude
+            // launches independently of the server.
+            var lblClaude = new TrackedLabel("CLAUDE", Ui.SectionCap, Theme.Muted);
+            lblClaude.AutoSize = false;
+            lblClaude.Size = new Size(505, 16);
+            lblClaude.Margin = new Padding(6, 12, 3, 3);
+            grid.Controls.Add(lblClaude);
+            Ui.Row(grid, "API key:", TxtApiKey, null);
+            Ui.Row(grid, "Auth token:", TxtAuthToken, null);
+            Ui.Row(grid, "Claude args:", TxtCldExtra, null);
 
             lblNote = new Label
             {
                 Dock = DockStyle.Fill,
                 AutoEllipsis = true,
-                ForeColor = Theme.LightAmber,
-                BackColor = Theme.LightBg,
-                Text = "basalt is running — stop it to change options",
+                ForeColor = Theme.Amber,
+                BackColor = Theme.Bg,
+                Text = "basalt is running — stop it to change basalt options",
                 TextAlign = ContentAlignment.MiddleLeft,
                 Visible = false,
             };
@@ -1820,16 +1816,16 @@ namespace SaltLauncer
                 Font = new Font(Fonts.Mono, 8.5f),
                 ScrollBars = ScrollBars.Horizontal,
                 BorderStyle = BorderStyle.FixedSingle,
-                BackColor = Theme.LightBg,
-                ForeColor = Color.FromArgb(51, 51, 51),
+                BackColor = Theme.Field,
+                ForeColor = Theme.Text,
                 WordWrap = false,
             };
 
-            var btnClose = Ui.Btn("Close", Theme.LightMuted, Theme.LightBg, Theme.LightHover);
+            var btnClose = new RoundedButton("Close", Theme.Text, Theme.BtnBorder);
             btnClose.AutoSize = false;
             btnClose.Width = 84;
             btnClose.Dock = DockStyle.Right;
-            var btnRow = new Panel { Dock = DockStyle.Fill, BackColor = Theme.LightBg };
+            var btnRow = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             btnRow.Controls.Add(btnClose);
 
             var root = new TableLayoutPanel
@@ -1837,10 +1833,10 @@ namespace SaltLauncer
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
                 RowCount = 4,
-                BackColor = Theme.LightBg,
+                BackColor = Theme.Bg,
                 Padding = new Padding(12, 10, 12, 8),
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 224));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 300));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
@@ -1876,16 +1872,40 @@ namespace SaltLauncer
             TxtPort.TextChanged += changed;
             TxtGpu.TextChanged += changed;
             TxtExtra.TextChanged += changed;
-            CmbKv.SelectedIndexChanged += changed;
-            CmbPle.SelectedIndexChanged += changed;
-            CmbVision.TextChanged += changed;
-            CmbGpuMode.SelectedIndexChanged += changed;
+            TxtApiKey.TextChanged += changed;
+            TxtAuthToken.TextChanged += changed;
+            TxtCldExtra.TextChanged += changed;
+            // ListCombo raises one TextChanged for typing and for picking a row
+            // off the sheet alike — a selection lands through SetTextCommit.
             CmbModel.TextChanged += changed;
+            CmbKv.TextChanged += changed;
+            CmbPle.TextChanged += changed;
+            CmbVision.TextChanged += changed;
+            CmbGpuMode.TextChanged += changed;
             ChkRequestLines.CheckedChanged += changed;
+        }
+
+        /// <summary>An option list in the dashboard's dropdown dress: the same
+        /// rounded field, chevron and sheet the folder combo carries, minus the
+        /// folder caption and glyphs.</summary>
+        static ListCombo OptList(string[] items, string selected, int width)
+        {
+            var c = new ListCombo
+            {
+                Caption = null,
+                Glyphs = false,
+                EmptyText = "no matches",
+                Width = width,
+            };
+            c.SetItems(items);
+            c.Text = selected;
+            return c;
         }
 
         public void SetRunning(bool running)
         {
+            // basalt options only — the claude fields stay editable, claude
+            // launches independently of the server.
             lblNote.Visible = running;
             TxtDir.Enabled = !running;
             TxtMaxCtx.Enabled = !running;
@@ -1923,7 +1943,7 @@ namespace SaltLauncer
         Label lblModel, lblEndpoint;
         Label lblFooter, lblHeart;
         RoundedButton btnToggle, btnAdvanced, btnCldBrowse, btnCldLaunch, btnOpen;
-        FolderCombo cmbCldDir;
+        ListCombo cmbCldDir;
 
         Process _proc;
         bool _running;
@@ -1961,6 +1981,7 @@ namespace SaltLauncer
             ForeColor = Theme.Text;
             TopMost = true;   // corner monitor: stays visible over other windows
             Load += delegate { Ui.DarkTitleBar(this); };
+            Activated += delegate { Ui.DarkTitleBar(this); };
 
             // Load application icon
             try
@@ -2128,7 +2149,7 @@ namespace SaltLauncer
 
             // ---- hero row right: folder · browse · launch · advanced in one
             // horizontal row beside the decode figure ----
-            cmbCldDir = new FolderCombo();
+            cmbCldDir = new ListCombo();
             cmbCldDir.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             cmbCldDir.Margin = new Padding(12, 31, 0, 0);
             btnCldBrowse = new RoundedButton("…", Theme.Muted, Theme.BtnBorder);
@@ -2329,7 +2350,7 @@ namespace SaltLauncer
         {
             string current = _adv.CmbModel.Text;
             string dir = _adv.TxtDir.Text.Trim();
-            _adv.CmbModel.Items.Clear();
+            var models = new List<string>();
             try
             {
                 if (Directory.Exists(dir))
@@ -2343,12 +2364,13 @@ namespace SaltLauncer
                         foreach (string f in files)
                         {
                             if (n++ >= 200) break;
-                            _adv.CmbModel.Items.Add(RelativeTo(f, dir));
+                            models.Add(RelativeTo(f, dir));
                         }
                     }
                 }
             }
             catch { }
+            _adv.CmbModel.SetItems(models.ToArray());
             if (current.Length > 0) _adv.CmbModel.Text = current;
         }
 
@@ -2479,7 +2501,8 @@ namespace SaltLauncer
 
         // Window icon: embedded resource first (build.bat embeds app-icon.ico as
         // SaltLauncer.app-icon.ico), side-by-side file as fallback for dev builds.
-        static Icon LoadAppIcon()
+        // Shared with the Advanced window so both title bars carry it.
+        internal static Icon LoadAppIcon()
         {
             using (Stream s = System.Reflection.Assembly.GetExecutingAssembly()
                                            .GetManifestResourceStream("SaltLauncer.app-icon.ico"))
@@ -2510,13 +2533,18 @@ namespace SaltLauncer
                 if (kv.ContainsKey("port")) _adv.TxtPort.Text = kv["port"];
                 if (kv.ContainsKey("gpu")) _adv.TxtGpu.Text = kv["gpu"];
                 if (kv.ContainsKey("extra")) _adv.TxtExtra.Text = kv["extra"];
-                if (kv.ContainsKey("kv")) SetCombo(_adv.CmbKv, kv["kv"]);
-                if (kv.ContainsKey("ple")) SetCombo(_adv.CmbPle, kv["ple"]);
-                if (kv.ContainsKey("vision")) SetCombo(_adv.CmbVision, kv["vision"]);
-                if (kv.ContainsKey("gpumode")) SetCombo(_adv.CmbGpuMode, kv["gpumode"]);
+                // The option lists are editable fields now, so a saved value
+                // lands in the field as-is — there is no item set to miss.
+                if (kv.ContainsKey("kv")) _adv.CmbKv.Text = kv["kv"];
+                if (kv.ContainsKey("ple")) _adv.CmbPle.Text = kv["ple"];
+                if (kv.ContainsKey("vision")) _adv.CmbVision.Text = kv["vision"];
+                if (kv.ContainsKey("gpumode")) _adv.CmbGpuMode.Text = kv["gpumode"];
                 bool requestLines;
                 if (kv.ContainsKey("requestlines") && bool.TryParse(kv["requestlines"], out requestLines))
                     _adv.ChkRequestLines.Checked = requestLines;
+                if (kv.ContainsKey("cldkey")) _adv.TxtApiKey.Text = kv["cldkey"];
+                if (kv.ContainsKey("cldtoken")) _adv.TxtAuthToken.Text = kv["cldtoken"];
+                if (kv.ContainsKey("cldargs")) _adv.TxtCldExtra.Text = kv["cldargs"];
                 if (kv.ContainsKey("clddir")) cmbCldDir.Text = kv["clddir"];
                 if (kv.ContainsKey("cldhist"))
                 {
@@ -2538,13 +2566,6 @@ namespace SaltLauncer
             catch { }
         }
 
-        static void SetCombo(ComboBox c, string value)
-        {
-            int idx = c.Items.IndexOf(value);
-            if (idx >= 0) c.SelectedIndex = idx;
-            else if (c.DropDownStyle == ComboBoxStyle.DropDown) c.Text = value;
-        }
-
         void SaveSettings()
         {
             try
@@ -2562,6 +2583,9 @@ namespace SaltLauncer
                 sb.AppendLine("vision=" + _adv.CmbVision.Text);
                 sb.AppendLine("gpumode=" + _adv.CmbGpuMode.Text);
                 sb.AppendLine("requestlines=" + (_adv.ChkRequestLines.Checked ? "true" : "false"));
+                sb.AppendLine("cldkey=" + _adv.TxtApiKey.Text.Trim());
+                sb.AppendLine("cldtoken=" + _adv.TxtAuthToken.Text.Trim());
+                sb.AppendLine("cldargs=" + _adv.TxtCldExtra.Text);
                 sb.AppendLine("clddir=" + cmbCldDir.Text.Trim());
                 sb.AppendLine("cldhist=" + string.Join("|", _cldHistory.ToArray()));
                 if (_saveX != int.MinValue)
@@ -2762,18 +2786,24 @@ namespace SaltLauncer
                     "SaltLauncer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            string apiKey = _adv.TxtApiKey.Text.Trim();
+            string authToken = _adv.TxtAuthToken.Text.Trim();
 
             var psi = new ProcessStartInfo();
             psi.FileName = "cmd.exe";
             psi.WorkingDirectory = dir;
             // UseShellExecute opens a real console window; the env vars are set inside
-            // that cmd session itself (set "VAR=" deletes a variable).
+            // that cmd session itself (set "VAR=" deletes a variable — an empty
+            // api key / auth token field clears it, so a signed-in account key
+            // can't shadow the server).
             psi.UseShellExecute = true;
             psi.Arguments = "/k set \"ANTHROPIC_BASE_URL=http://" + host + ":" + port + "\"" +
-                " && set \"ANTHROPIC_AUTH_TOKEN=basalt\"" +
-                " && set \"ANTHROPIC_API_KEY=\"" +
+                " && set \"ANTHROPIC_AUTH_TOKEN=" + authToken + "\"" +
+                " && set \"ANTHROPIC_API_KEY=" + apiKey + "\"" +
                 " && set \"CLAUDE_CODE_MAX_CONTEXT_TOKENS=" + ctx + "\"" +
                 " && claude --model " + Quote(cldModel);
+            foreach (string a in TokenizeArgs(_adv.TxtCldExtra.Text))
+                psi.Arguments += " " + Quote(a);
             try
             {
                 Process.Start(psi);
