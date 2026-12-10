@@ -1,0 +1,4 @@
+# Build outputs — regenerate with build.bat (and the icon/font converters)
+*.exe
+selftest.txt
+layout.png
