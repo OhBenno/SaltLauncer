@@ -14,6 +14,8 @@ Startup failures (missing exe/model, start exception) also use message boxes.
 
 ## Main window (dark dashboard)
 
+![SaltLauncer main window — dark dashboard](images/dashboard.png)
+
 Styled after the basalt server's own dashboard: tracked small-caps captions, hairline
 rules between blocks, an oversized cream hero figure and a monospace footer line — set in
 Geist / Geist Mono, the two faces the basalt dashboard itself uses (embedded as static TTF
@@ -65,6 +67,8 @@ instances; see Build below).
 Settings persist to `%APPDATA%\SaltLauncer\settings.ini`, including the window position.
 
 ## Advanced window (basalt options)
+
+![SaltLauncer Advanced window — options](images/advanced.png)
 
 | Control | basalt flag | Default |
 |---|---|---|
