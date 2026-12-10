@@ -1,9 +1,10 @@
 ﻿// SaltLauncer — a small dark desktop-corner monitor for the basalt inference engine.
 // Starts `basalt.exe serve <model> ...` with selectable options (Advanced window),
 // launches Claude Code against it, and keeps a dashboard in the corner: hero decode
-// t/s figure, throughput sparkline, status/slot/uptime lines, used tokens and the
-// last request's prefill rate. One muted footer line mirrors the newest server line;
-// errors surface only on an unexpected exit.
+// t/s figure, throughput sparkline, status/slot/uptime lines, used tokens, the last
+// request's context usage against the configured window, and its prefill rate. One
+// muted footer line mirrors the newest server line; errors surface only on an
+// unexpected exit.
 //
 // Built for the .NET Framework C# 5 compiler (csc.exe, no SDK needed):
 //   build.bat   (compiles SaltLauncer.exe and SaltLauncer-selftest.exe)
@@ -544,6 +545,14 @@ namespace SaltLauncer
             Check("error: detects traceback", BasaltLog.IsErrorLine("Traceback (most recent call last):"));
             Check("error: clean line", !BasaltLog.IsErrorLine(samples[0]));
 
+            // compact token formatter (the context figure)
+            Check("fmt: 871", Ui.K(871) == "871");
+            Check("fmt: 999", Ui.K(999) == "999");
+            Check("fmt: 8710", Ui.K(8710) == "8.7k");
+            Check("fmt: 12000", Ui.K(12000) == "12k");
+            Check("fmt: 153600", Ui.K(153600) == "153.6k");
+            Check("fmt: 31452", Ui.K(31452) == "31.5k");
+
             Sb.AppendLine();
             Sb.AppendLine(_failures == 0 ? "ALL TESTS PASSED" : _failures + " TEST(S) FAILED");
             string path = Path.Combine(AppDir(), "selftest.txt");
@@ -726,6 +735,18 @@ namespace SaltLauncer
                 BackColor = back,
                 TextAlign = ContentAlignment.MiddleLeft,
             };
+        }
+
+        /// <summary>Compact token count for the dashboard's context figure:
+        /// 871 → "871", 8710 → "8.7k", 153600 → "153.6k". The decimal appears
+        /// only when it carries a digit, so 12000 reads "12k". The context
+        /// figure pairs two of these ("87.9k / 153.6k") where the full numbers
+        /// would not fit beside their captions.</summary>
+        public static string K(int n)
+        {
+            if (n < 1000) return n.ToString(CultureInfo.InvariantCulture);
+            double k = n / 1000.0;
+            return k.ToString("0.#", CultureInfo.InvariantCulture) + "k";
         }
 
         public static TextBox Box(int width, string text)
@@ -1633,6 +1654,56 @@ namespace SaltLauncer
         }
     }
 
+    /// <summary>The thin fill bar under the context figure: a recessive track
+    /// with the series orange filling toward the right as the window fills,
+    /// stepping to amber at 75% and red at 90% — the same status steps the
+    /// status word wears. It lives in a short strip of its own beneath the
+    /// figures row and spans the context field's columns, so the fill reads as
+    /// "this request against this window", not as a rule under the whole row.
+    /// With no figure yet (or nothing to fill) only the track shows, the honest
+    /// empty state, like the sparkline's bare baseline.</summary>
+    internal sealed class CtxBar : Control
+    {
+        public int Used;       // prompt tokens of the latest request
+        public int Max;        // the configured context window
+        public bool HasValue;
+
+        public CtxBar()
+        {
+            DoubleBuffered = true;
+            SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint
+                | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            BackColor = Theme.Bg;
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            int w = Width, h = Height;
+            if (w <= 0 || h <= 0) return;
+
+            using (var bg = new SolidBrush(BackColor))
+                g.FillRectangle(bg, 0, 0, w, h);
+            if (w < 4) return;
+
+            // track: one step up from the surface, the same ink the inputs wear;
+            // the 3px bar sits at the top of its strip, just under the figures
+            const int barH = 3;
+            using (var tb = new SolidBrush(Theme.Field))
+                g.FillRectangle(tb, 0, 0, w, barH);
+
+            if (!HasValue || Max <= 0 || Used <= 0) return;
+            double frac = (double)Used / Max;
+            if (frac <= 0) return;
+            if (frac > 1) frac = 1;
+            Color ink = frac >= 0.9 ? Theme.Red : frac >= 0.75 ? Theme.Amber : Theme.Orange;
+            int fw = (int)Math.Round(frac * w);
+            if (fw < 1) fw = 1;   // a sliver still reads as "some of the window is used"
+            using (var b = new SolidBrush(ink))
+                g.FillRectangle(b, 0, 0, fw, barH);
+        }
+    }
+
     /// <summary>"Advanced" window: every basalt serve option plus the command preview.
     /// Option controls are locked (with a note) while basalt is running.</summary>
     internal sealed class AdvancedForm : Form
@@ -1847,7 +1918,8 @@ namespace SaltLauncer
         Sparkline _spark;
 
         Label lblStatus, lblSub, lblUptime;
-        Label lblTpsBig, lblPrefillVal, lblTokVal, lblReqVal;
+        Label lblTpsBig, lblPrefillVal, lblTokVal, lblCtxVal, lblReqVal;
+        CtxBar _ctxBar;
         Label lblModel, lblEndpoint;
         Label lblFooter, lblHeart;
         RoundedButton btnToggle, btnAdvanced, btnCldBrowse, btnCldLaunch, btnOpen;
@@ -1863,6 +1935,7 @@ namespace SaltLauncer
         double _liveTotal;
         int _totalOutput;
         int _requests;
+        int _lastCtx = -1;   // prompt tokens of the latest done line; -1 = no request yet
         int _slotCount = 1;
         string _openUrl;
 
@@ -2014,28 +2087,44 @@ namespace SaltLauncer
             pnlPrefill.Controls.Add(lblPrefillSub, 1, 0);
             pnlPrefill.Controls.Add(lblPrefillVal, 3, 0);
 
-            // ---- row 9: used tokens ··························· requests ----
+            // ---- row 9: used tokens ··························· context ··························· requests ----
             var lblTokCap = Ui.Lbl("used tokens", Ui.FieldCap, Theme.Muted);
             lblTokCap.Margin = new Padding(0, 6, 0, 0);
             // Cream is the hero figure's ink and only the hero's. A second cream
             // number sitting beside a white one in the same row reads as a bug.
             lblTokVal = Ui.Lbl("0", new Font(Fonts.MonoMed, 12.5f), Theme.Text);
             lblTokVal.Margin = new Padding(6, 0, 0, 0);
+            // context — the latest request's prompt size against the window the
+            // Advanced window configures ("Ctx:"). The fill bar under it spans
+            // these two columns only, so the fill reads as this ratio and not as
+            // a rule under the whole row.
+            var lblCtxCap = Ui.Lbl("context", Ui.FieldCap, Theme.Muted);
+            lblCtxCap.Margin = new Padding(0, 6, 0, 0);
+            lblCtxVal = Ui.Lbl("—", new Font(Fonts.MonoMed, 12.5f), Theme.Text);
+            lblCtxVal.Margin = new Padding(6, 0, 0, 0);
+            _ctxBar = new CtxBar { Dock = DockStyle.Fill, Margin = new Padding(0) };
             var lblReqCap = Ui.Lbl("requests", Ui.FieldCap, Theme.Muted);
-            lblReqCap.Margin = new Padding(0, 6, 0, 0);
+            lblReqCap.Margin = new Padding(16, 6, 0, 0);
             lblReqVal = Ui.Lbl("0", new Font(Fonts.MonoMed, 12.5f), Theme.Text);
             lblReqVal.Margin = new Padding(6, 0, 0, 0);
-            var pnlTok = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, BackColor = Theme.Bg };
+            var pnlTok = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 7, RowCount = 2, BackColor = Theme.Bg };
             pnlTok.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            pnlTok.RowStyles.Add(new RowStyle(SizeType.Absolute, 8f));
             pnlTok.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pnlTok.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pnlTok.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
             pnlTok.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pnlTok.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            pnlTok.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            pnlTok.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pnlTok.Controls.Add(lblTokCap, 0, 0);
             pnlTok.Controls.Add(lblTokVal, 1, 0);
-            pnlTok.Controls.Add(lblReqCap, 3, 0);
-            pnlTok.Controls.Add(lblReqVal, 4, 0);
+            pnlTok.Controls.Add(lblCtxCap, 3, 0);
+            pnlTok.Controls.Add(lblCtxVal, 4, 0);
+            pnlTok.Controls.Add(lblReqCap, 5, 0);
+            pnlTok.Controls.Add(lblReqVal, 6, 0);
+            pnlTok.Controls.Add(_ctxBar, 3, 1);
+            pnlTok.SetColumnSpan(_ctxBar, 2);
 
             // ---- hero row right: folder · browse · launch · advanced in one
             // horizontal row beside the decode figure ----
@@ -2131,7 +2220,7 @@ namespace SaltLauncer
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));  // sparkline
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 5));   // rule
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 25));  // prefill
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 29));  // tokens
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));  // tokens + context bar
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 5));   // rule
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 27));  // endpoint
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 21));  // footer line
@@ -2569,6 +2658,7 @@ namespace SaltLauncer
             _procStart = DateTime.Now;
             _totalOutput = 0;
             _requests = 0;
+            _lastCtx = -1;
             _slotCount = 1;
             _lastLiveAt = DateTime.MinValue;
             _liveTotal = 0;
@@ -2579,6 +2669,7 @@ namespace SaltLauncer
             lblUptime.Text = "up 00:00:00";
             SetHero(0);
             lblPrefillVal.Text = "—";
+            UpdateCtxFigure(-1);
             lblTokVal.Text = "0";
             lblReqVal.Text = "0";
             lblEndpoint.Text = "waiting for the server…";
@@ -2623,6 +2714,7 @@ namespace SaltLauncer
                 lblUptime.Text = "";
                 SetHero(0);
                 lblPrefillVal.Text = "—";
+                UpdateCtxFigure(-1);
                 lblEndpoint.Text = "not running";
                 btnOpen.Enabled = false;
                 _spark.Reset();
@@ -2740,8 +2832,10 @@ namespace SaltLauncer
                 case LineKind.Done:
                     _totalOutput += p.Generated;
                     _requests++;
+                    _lastCtx = p.PromptTokens;
                     int tokens = _totalOutput;
                     int reqs = _requests;
+                    int ctx = _lastCtx;
                     string pf = p.HasPrefill
                         ? p.PrefillTps.ToString("N0", CultureInfo.InvariantCulture) + " t/s"
                         : "—";
@@ -2750,6 +2844,7 @@ namespace SaltLauncer
                         lblTokVal.Text = tokens.ToString("N0", CultureInfo.InvariantCulture);
                         lblReqVal.Text = reqs.ToString(CultureInfo.InvariantCulture);
                         lblPrefillVal.Text = pf;
+                        UpdateCtxFigure(ctx);
                     });
                     break;
                 case LineKind.Live:
@@ -2803,6 +2898,40 @@ namespace SaltLauncer
                 lblTpsBig.Text = text;
                 lblTpsBig.ForeColor = ink;
             }
+        }
+
+        // The context figure: the latest done request's prompt size against the
+        // window basalt was started with. The denominator reads the Advanced
+        // window's max-context field, which is locked while basalt runs, so it
+        // cannot drift from the --max-context basalt was given; a blank or
+        // invalid value falls back to the launcher default, parsed exactly as
+        // BuildArgs parses it. A per-request figure like prefill: reset to "—"
+        // between runs. The value always wears Text ink — only the bar beneath
+        // it takes a status colour.
+        void UpdateCtxFigure(int used)
+        {
+            if (used >= 0)
+            {
+                int max = MaxCtxTokens();
+                lblCtxVal.Text = Ui.K(used) + " / " + Ui.K(max);
+                _ctxBar.HasValue = true;
+                _ctxBar.Used = used;
+                _ctxBar.Max = max;
+            }
+            else
+            {
+                lblCtxVal.Text = "—";
+                _ctxBar.HasValue = false;
+            }
+            _ctxBar.Invalidate();
+        }
+
+        int MaxCtxTokens()
+        {
+            string s = _adv.TxtMaxCtx.Text.Trim();
+            int n;
+            if (s.Length > 0 && int.TryParse(s, out n) && n > 0) return n;
+            return 153600;
         }
 
         // ---- dashboard tick ----

@@ -40,8 +40,12 @@ instances; see Build below).
   to idle between requests.
 - **PREFILL last request** — grey tracked caption, blue *last request* sub-caption, and
   the prefill rate of the most recent completed request at the right.
-- **used tokens · requests** — total generated tokens across completed (`done`) requests,
-  and the request count.
+- **used tokens · context · requests** — total generated tokens across completed (`done`)
+  requests, the latest request's context usage, and the request count. The context figure
+  is the newest `done` request's prompt size against the Advanced window's max-context
+  (`87.9k / 153.6k`, compact `k` formatting), with a 3px fill bar under it that turns amber
+  at 75% and red at 90% of the window; it reads `—` until the first request completes and
+  resets between runs.
 - **Launcher row, right of the hero** — the folder dropdown, a rounded dark field with a
   chevron over a custom-drawn list (folder glyphs, a RECENT caption, recent-folder history
   that filters live as you type, hover/keyboard selection with an accent bar — ↑ ↓ Enter
