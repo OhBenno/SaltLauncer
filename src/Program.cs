@@ -898,6 +898,11 @@ namespace SaltLauncer
         /// the next.</summary>
         public static void Row(FlowLayoutPanel flow, string caption, Control a, Control b)
         {
+            Row(flow, caption, a, b, null);
+        }
+
+        public static void Row(FlowLayoutPanel flow, string caption, Control a, Control b, Control c)
+        {
             var row = new Panel { BackColor = Theme.Bg, Margin = new Padding(6, 4, 3, 2) };
             int x = 0;
             if (caption.Length > 0)
@@ -910,7 +915,8 @@ namespace SaltLauncer
                 x = l.PreferredWidth + 3;
             }
             if (a != null) { a.Location = new Point(x, 0); x += a.Width + 3; row.Controls.Add(a); }
-            if (b != null) { b.Location = new Point(x, 0); x += b.Width; row.Controls.Add(b); }
+            if (b != null) { b.Location = new Point(x, 0); x += b.Width + (c != null ? 3 : 0); row.Controls.Add(b); }
+            if (c != null) { c.Location = new Point(x, 0); x += c.Width; row.Controls.Add(c); }
             row.Size = new Size(x, 26);
             flow.Controls.Add(row);
         }
@@ -1951,8 +1957,9 @@ namespace SaltLauncer
     internal sealed class AdvancedForm : Form
     {
         public TextBox TxtDir, TxtMaxCtx, TxtHost, TxtPort, TxtGpu, TxtExtra, TxtPreview;
+        public TextBox TxtReasonBudget, TxtThinkLoop, TxtTemp, TxtTopP, TxtTopK;
         public TextBox TxtApiKey, TxtAuthToken, TxtCldExtra;   // claude launch options
-        public ListCombo CmbModel, CmbKv, CmbPle, CmbVision, CmbGpuMode;
+        public ListCombo CmbModel, CmbKv, CmbPle, CmbVision, CmbGpuMode, CmbReason;
         public CheckBox ChkRequestLines;
 
         Label lblNote;
@@ -1974,7 +1981,7 @@ namespace SaltLauncer
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(540, 448);
+            ClientSize = new Size(540, 528);
             // The dashboard's dress throughout: same surface, inks, Geist faces,
             // rounded pills and dropdowns the main window carries.
             Font = new Font(Fonts.Sans, 9f);
@@ -1993,12 +2000,21 @@ namespace SaltLauncer
             TxtApiKey = Ui.Box(240, "");
             TxtAuthToken = Ui.Box(100, "basalt");
             TxtCldExtra = Ui.Box(400, "");
+            // The advised serve defaults (reasoning + sampling): the fields carry
+            // the recommended figures so a fresh install launches the advised
+            // command line; blanking a field drops its flag entirely.
+            TxtReasonBudget = Ui.Box(60, "32768");
+            TxtThinkLoop = Ui.Box(50, "1024");
+            TxtTemp = Ui.Box(44, "1.0");
+            TxtTopP = Ui.Box(44, "0.95");
+            TxtTopK = Ui.Box(44, "20");
 
             CmbModel = OptList(new string[0], @"models\Qwen4-35B-A3B-NVFP4.basalt", 320);
-            CmbKv = OptList(new[] { "fp16", "int8", "nvfp4", "q4_0", "k8v4", "k8v5", "fp8" }, "int8", 80);
+            CmbKv = OptList(new[] { "fp16", "int8", "nvfp4", "q4_0", "k8v4", "k8v5", "fp8" }, "fp16", 80);
             CmbPle = OptList(new[] { "direct", "ram" }, "ram", 76);
             CmbVision = OptList(new[] { "dynamic", "off", "cpu", "0", "1" }, "dynamic", 94);
             CmbGpuMode = OptList(new[] { "", "peer", "split", "tensor" }, "", 80);
+            CmbReason = OptList(new[] { "high", "medium", "low", "none" }, "high", 76);
             ChkRequestLines = new CheckBox
             {
                 Text = "--request-lines",
@@ -2027,6 +2043,12 @@ namespace SaltLauncer
             Ui.Row(grid, "KV:", CmbKv, null);
             Ui.Row(grid, "PLE-IO:", CmbPle, null);
             Ui.Row(grid, "Vision:", CmbVision, null);
+            // reasoning + sampling — the advised serve figures; blanking a field
+            // (or picking an empty reasoning value) drops its flag from the command
+            Ui.Row(grid, "Reasoning:", CmbReason, null);
+            Ui.Row(grid, "Reason budget:", TxtReasonBudget, null);
+            Ui.Row(grid, "Think loop:", TxtThinkLoop, null);
+            Ui.Row(grid, "Sampling:", TxtTemp, TxtTopP, TxtTopK);
             Ui.Row(grid, "GPU:", TxtGpu, null);
             Ui.Row(grid, "GPU mode:", CmbGpuMode, null);
             Ui.Row(grid, "Host:", TxtHost, null);
@@ -2087,7 +2109,7 @@ namespace SaltLauncer
                 BackColor = Theme.Bg,
                 Padding = new Padding(12, 10, 12, 8),
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 300));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 380));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
@@ -2123,6 +2145,11 @@ namespace SaltLauncer
             TxtPort.TextChanged += changed;
             TxtGpu.TextChanged += changed;
             TxtExtra.TextChanged += changed;
+            TxtReasonBudget.TextChanged += changed;
+            TxtThinkLoop.TextChanged += changed;
+            TxtTemp.TextChanged += changed;
+            TxtTopP.TextChanged += changed;
+            TxtTopK.TextChanged += changed;
             TxtApiKey.TextChanged += changed;
             TxtAuthToken.TextChanged += changed;
             TxtCldExtra.TextChanged += changed;
@@ -2133,6 +2160,7 @@ namespace SaltLauncer
             CmbPle.TextChanged += changed;
             CmbVision.TextChanged += changed;
             CmbGpuMode.TextChanged += changed;
+            CmbReason.TextChanged += changed;
             ChkRequestLines.CheckedChanged += changed;
         }
 
@@ -2164,11 +2192,17 @@ namespace SaltLauncer
             TxtPort.Enabled = !running;
             TxtGpu.Enabled = !running;
             TxtExtra.Enabled = !running;
+            TxtReasonBudget.Enabled = !running;
+            TxtThinkLoop.Enabled = !running;
+            TxtTemp.Enabled = !running;
+            TxtTopP.Enabled = !running;
+            TxtTopK.Enabled = !running;
             CmbModel.Enabled = !running;
             CmbKv.Enabled = !running;
             CmbPle.Enabled = !running;
             CmbVision.Enabled = !running;
             CmbGpuMode.Enabled = !running;
+            CmbReason.Enabled = !running;
             ChkRequestLines.Enabled = !running;
             btnBrowseDir.Enabled = !running;
             btnBrowseModel.Enabled = !running;
@@ -2712,6 +2746,30 @@ namespace SaltLauncer
             if (kv.Length > 0) { args.Add("--kv"); args.Add(kv); }
             string ple = _adv.CmbPle.Text.Trim();
             if (ple.Length > 0) { args.Add("--ple-io"); args.Add(ple); }
+            // reasoning + sampling, in the advised flag order; a blank field (or
+            // a value that does not parse) drops the flag, as everywhere else here
+            string reason = _adv.CmbReason.Text.Trim();
+            if (reason.Length > 0) { args.Add("--reasoning-effort"); args.Add(reason); }
+            string rb = _adv.TxtReasonBudget.Text.Trim();
+            int rbN;
+            if (rb.Length > 0 && int.TryParse(rb, out rbN) && rbN > 0)
+            { args.Add("--reasoning-budget-tokens"); args.Add(rb); }
+            string tl = _adv.TxtThinkLoop.Text.Trim();
+            int tlN;
+            if (tl.Length > 0 && int.TryParse(tl, out tlN) && tlN > 0)
+            { args.Add("--thinking-loop-tokens"); args.Add(tl); }
+            string temp = _adv.TxtTemp.Text.Trim();
+            double tempV;
+            if (temp.Length > 0 && double.TryParse(temp, NumberStyles.Float, CultureInfo.InvariantCulture, out tempV))
+            { args.Add("--temperature"); args.Add(temp); }
+            string topp = _adv.TxtTopP.Text.Trim();
+            double toppV;
+            if (topp.Length > 0 && double.TryParse(topp, NumberStyles.Float, CultureInfo.InvariantCulture, out toppV))
+            { args.Add("--top-p"); args.Add(topp); }
+            string topk = _adv.TxtTopK.Text.Trim();
+            int topkN;
+            if (topk.Length > 0 && int.TryParse(topk, out topkN) && topkN > 0)
+            { args.Add("--top-k"); args.Add(topk); }
             string vision = _adv.CmbVision.Text.Trim();
             if (vision.Length > 0) { args.Add("--vision"); args.Add(vision); }
             string host = _adv.TxtHost.Text.Trim();
@@ -2814,6 +2872,14 @@ namespace SaltLauncer
                 if (kv.ContainsKey("port")) _adv.TxtPort.Text = kv["port"];
                 if (kv.ContainsKey("gpu")) _adv.TxtGpu.Text = kv["gpu"];
                 if (kv.ContainsKey("extra")) _adv.TxtExtra.Text = kv["extra"];
+                // A key missing from an older settings.ini leaves the advised
+                // default in the field — the defaults ship in the constructor.
+                if (kv.ContainsKey("reason")) _adv.CmbReason.Text = kv["reason"];
+                if (kv.ContainsKey("reasonbudget")) _adv.TxtReasonBudget.Text = kv["reasonbudget"];
+                if (kv.ContainsKey("thinkloop")) _adv.TxtThinkLoop.Text = kv["thinkloop"];
+                if (kv.ContainsKey("temp")) _adv.TxtTemp.Text = kv["temp"];
+                if (kv.ContainsKey("topp")) _adv.TxtTopP.Text = kv["topp"];
+                if (kv.ContainsKey("topk")) _adv.TxtTopK.Text = kv["topk"];
                 // The option lists are editable fields now, so a saved value
                 // lands in the field as-is — there is no item set to miss.
                 if (kv.ContainsKey("kv")) _adv.CmbKv.Text = kv["kv"];
@@ -2859,6 +2925,12 @@ namespace SaltLauncer
                 sb.AppendLine("port=" + _adv.TxtPort.Text.Trim());
                 sb.AppendLine("gpu=" + _adv.TxtGpu.Text.Trim());
                 sb.AppendLine("extra=" + _adv.TxtExtra.Text);
+                sb.AppendLine("reason=" + _adv.CmbReason.Text);
+                sb.AppendLine("reasonbudget=" + _adv.TxtReasonBudget.Text.Trim());
+                sb.AppendLine("thinkloop=" + _adv.TxtThinkLoop.Text.Trim());
+                sb.AppendLine("temp=" + _adv.TxtTemp.Text.Trim());
+                sb.AppendLine("topp=" + _adv.TxtTopP.Text.Trim());
+                sb.AppendLine("topk=" + _adv.TxtTopK.Text.Trim());
                 sb.AppendLine("kv=" + _adv.CmbKv.Text);
                 sb.AppendLine("ple=" + _adv.CmbPle.Text);
                 sb.AppendLine("vision=" + _adv.CmbVision.Text);

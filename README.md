@@ -21,12 +21,6 @@ rules between blocks, an oversized cream hero figure and a monospace footer line
 Geist / Geist Mono, the two faces the basalt dashboard itself uses (embedded as static TTF
 instances; see Build below).
 
-- **CPU · GPU · VRAM · RAM meters** — four capsule pills across the very top:
-  name and percentage inside at the left, accent fill over a dark track. CPU
-  and RAM sample once a second (`GetSystemTimes`, `GlobalMemoryStatusEx`);
-  GPU and VRAM poll `nvidia-smi` once a second on a background thread and read
-  `—` where no NVIDIA driver answers. The fills ease toward each new reading
-  over ~200ms instead of snapping, so the strip breathes between samples.
 - **✳ SaltLauncer · status** — a drawn eight-spoke asterisk beside the title; the status
   word, top right, always paired with its colour: `starting…` (amber) → `ready · idle`
   (green) → `generating` (orange, a live line within the last 15s) → `stopped` /
@@ -62,17 +56,18 @@ instances; see Build below).
   instead of full-width rows below.
   The claude model name is derived from the selected basalt model's file name — there is
   no separate model box. Launching while basalt is not running asks for confirmation.
-  **Advanced…** opens the basalt-options window (below); its controls are locked, with a
-  note, while basalt is running.
+  **Advanced…** opens the options window (below); the basalt controls are locked, with a
+  note, while basalt is running — the claude launch options stay editable.
 - A hairline rule separates the monitor block from the endpoint · footer chrome.
 - **endpoint + open** — the `http://host:port/v1` URL once the server prints its ready line,
   with an **open** button (opens the stats page).
 - **footer line · ♥** — one muted monospace line mirroring the newest non-error server
   line, basalt-dashboard style.
 
-Settings persist to `%APPDATA%\SaltLauncer\settings.ini`, including the window position.
+Settings persist to `%APPDATA%\SaltLauncer\settings.ini`, including the window position
+and the claude launch options (the api key is stored as plain text).
 
-## Advanced window (basalt options)
+## Advanced window (options)
 
 ![SaltLauncer Advanced window — options](images/advanced.png)
 
@@ -81,16 +76,29 @@ Settings persist to `%APPDATA%\SaltLauncer\settings.ini`, including the window p
 | basalt dir | exe path + cwd (server must run in the source tree) | `D:\ai\basalt` |
 | model | `serve <model>` | `models\Qwen4-35B-A3B-NVFP4.basalt` (dropdown lists `models\**\*.basalt`) |
 | max-context | `--max-context` | 153600 |
-| kv | `--kv` | int8 (fp16, nvfp4, q4_0, k8v4, k8v5, fp8 also selectable) |
+| kv | `--kv` | fp16 (int8, nvfp4, q4_0, k8v4, k8v5, fp8 also selectable) |
 | ple-io | `--ple-io` | ram (direct also) |
 | vision | `--vision` | dynamic (off, cpu also) |
+| reasoning | `--reasoning-effort` | high (medium, low, none also selectable) |
+| reason budget | `--reasoning-budget-tokens` | 32768 |
+| think loop | `--thinking-loop-tokens` | 1024 |
+| sampling | `--temperature` / `--top-p` / `--top-k` | 1.0 / 0.95 / 20 |
 | host / port | `--host` / `--port` | 127.0.0.1 / 8080 |
 | gpu / gpu-mode | `--gpu` / `--gpu-mode` | empty |
 | --request-lines | `--request-lines` | off (basalt's default; checked adds the per-request summary line) |
 | extra args | appended verbatim | empty |
 
-The exact command line is previewed at the bottom of this window. Options are disabled
-while basalt is running.
+The exact command line is previewed at the bottom of this window. Basalt options are
+disabled while basalt is running.
+
+The bottom section configures the **claude launch** — editable even while basalt is
+running, since claude launches independently of the server:
+
+| Control | claude launch | Default |
+|---|---|---|
+| api key | `ANTHROPIC_API_KEY` | empty — an empty field *clears* the variable, so a signed-in account key can't shadow the server |
+| auth token | `ANTHROPIC_AUTH_TOKEN` | `basalt` (empty clears it) |
+| claude args | appended to `claude --model <name>` | empty |
 
 ## Launching Claude Code against the server
 
@@ -101,8 +109,8 @@ name (extension stripped), pointed at the basalt server:
 | env | value |
 |---|---|
 | `ANTHROPIC_BASE_URL` | `http://<host>:<port>` from the Advanced window (0.0.0.0 → 127.0.0.1) |
-| `ANTHROPIC_AUTH_TOKEN` | `basalt` |
-| `ANTHROPIC_API_KEY` | *(empty)* |
+| `ANTHROPIC_AUTH_TOKEN` | `basalt` — the Advanced window's auth-token field (empty clears it) |
+| `ANTHROPIC_API_KEY` | *(empty)* — the Advanced window's api-key field (empty clears it) |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | the Advanced window's max-context value (default 153600) |
 
 Equivalent of:
