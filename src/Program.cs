@@ -1,4 +1,4 @@
-﻿// SaltLauncer — a small dark desktop-corner monitor for the basalt inference engine.
+﻿// SaltLauncher — a small dark desktop-corner monitor for the basalt inference engine.
 // Starts `basalt.exe serve <model> ...` with selectable options (Advanced window),
 // launches Claude Code against it, and keeps a dashboard in the corner: hero decode
 // t/s figure, throughput sparkline, status/slot/uptime lines, used tokens, the last
@@ -7,9 +7,9 @@
 // unexpected exit.
 //
 // Built for the .NET Framework C# 5 compiler (csc.exe, no SDK needed):
-//   build.bat   (compiles SaltLauncer.exe and SaltLauncer-selftest.exe)
+//   build.bat   (compiles SaltLauncher.exe and SaltLauncher-selftest.exe)
 //
-// Run `SaltLauncer-selftest.exe` (or `SaltLauncer.exe --selftest`) to parse the
+// Run `SaltLauncher-selftest.exe` (or `SaltLauncher.exe --selftest`) to parse the
 // known basalt log lines and write the result to selftest.txt beside the exe.
 
 using System;
@@ -25,7 +25,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-namespace SaltLauncer
+namespace SaltLauncher
 {
     internal enum LineKind { Done, Live, Read, Chunk, Request, Thinking, Ready, Network, Warning, Other }
 
@@ -341,8 +341,8 @@ namespace SaltLauncer
                 RenderMode(args[1]);
                 return;
             }
-            // SaltLauncer-selftest.exe runs the parser test with no arguments (see
-            // header comment); SaltLauncer.exe needs the --selftest flag. Without
+            // SaltLauncher-selftest.exe runs the parser test with no arguments (see
+            // header comment); SaltLauncher.exe needs the --selftest flag. Without
             // the name check, a bare selftest exe silently opens the GUI instead.
             string exe = AppDomain.CurrentDomain.FriendlyName.ToLowerInvariant();
             if ((args.Length > 0 && (args[0] == "--selftest" || args[0] == "/selftest"))
@@ -768,7 +768,7 @@ namespace SaltLauncer
             try
             {
                 _pfc = new PrivateFontCollection();
-                string dir = Path.Combine(Path.GetTempPath(), "SaltLauncer", "fonts-v2");
+                string dir = Path.Combine(Path.GetTempPath(), "SaltLauncher", "fonts-v2");
                 Directory.CreateDirectory(dir);
                 // Geist 400 + 700 share the family "Geist" (Bold style resolves
                 // inside it); the 500 weight is its own family, "Geist Medium",
@@ -793,7 +793,7 @@ namespace SaltLauncer
                 if (!File.Exists(path) || new FileInfo(path).Length == 0)
                 {
                     using (Stream s = typeof(Fonts).Assembly
-                        .GetManifestResourceStream("SaltLauncer.fonts." + file))
+                        .GetManifestResourceStream("SaltLauncher.fonts." + file))
                     {
                         if (s == null) return false;  // selftest build embeds no fonts
                         using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write))
@@ -2258,7 +2258,7 @@ namespace SaltLauncer
 
         public MainForm()
         {
-            Text = "SaltLauncer";
+            Text = "SaltLauncher";
             ClientSize = new Size(730, 387);
             MinimumSize = new Size(730, 370);
             StartPosition = FormStartPosition.CenterScreen;
@@ -2307,10 +2307,10 @@ namespace SaltLauncer
             pnlMeters.Controls.Add(_mVram, 2, 0);
             pnlMeters.Controls.Add(_mRam, 3, 0);
 
-            // ---- row 1: ✳ SaltLauncer ······························ status ----
+            // ---- row 1: ✳ SaltLauncher ······························ status ----
             var pnlHeader = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Bg };
             var iconStar = new StarIcon { Location = new Point(1, 8) };
-            var lblTitle = Ui.Lbl("SaltLauncer", new Font(Fonts.Sans, 11.5f, FontStyle.Bold), Theme.Text);
+            var lblTitle = Ui.Lbl("SaltLauncher", new Font(Fonts.Sans, 11.5f, FontStyle.Bold), Theme.Text);
             lblTitle.Location = new Point(22, 5);
             lblStatus = new Label
             {
@@ -2625,7 +2625,7 @@ namespace SaltLauncer
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show("Cannot open " + _openUrl + ":\n" + ex.Message, "SaltLauncer",
+                    MessageBox.Show("Cannot open " + _openUrl + ":\n" + ex.Message, "SaltLauncher",
                         MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             };
@@ -2827,8 +2827,18 @@ namespace SaltLauncer
 
         static string SettingsPath()
         {
-            string dir = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "SaltLauncer");
+            string appData = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
+            string dir = Path.Combine(appData, "SaltLauncher");
+            // One-time migration: settings used to live under the app's old
+            // "SaltLauncer" folder; carry them over so the rename does not
+            // orphan a configured install.
+            try
+            {
+                string old = Path.Combine(appData, "SaltLauncer");
+                if (!Directory.Exists(dir) && Directory.Exists(old))
+                    Directory.Move(old, dir);
+            }
+            catch { }
             if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
             return Path.Combine(dir, "settings.ini");
         }
@@ -2839,12 +2849,12 @@ namespace SaltLauncer
         }
 
         // Window icon: embedded resource first (build.bat embeds app-icon.ico as
-        // SaltLauncer.app-icon.ico), side-by-side file as fallback for dev builds.
+        // SaltLauncher.app-icon.ico), side-by-side file as fallback for dev builds.
         // Shared with the Advanced window so both title bars carry it.
         internal static Icon LoadAppIcon()
         {
             using (Stream s = System.Reflection.Assembly.GetExecutingAssembly()
-                                           .GetManifestResourceStream("SaltLauncer.app-icon.ico"))
+                                           .GetManifestResourceStream("SaltLauncher.app-icon.ico"))
             {
                 if (s != null) return new Icon(s);
             }
@@ -2978,13 +2988,13 @@ namespace SaltLauncer
             string model = ResolveModelPath();
             if (!File.Exists(exe))
             {
-                MessageBox.Show("basalt.exe not found:\n" + exe, "SaltLauncer",
+                MessageBox.Show("basalt.exe not found:\n" + exe, "SaltLauncher",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             if (!File.Exists(model))
             {
-                MessageBox.Show("Model file not found:\n" + model, "SaltLauncer",
+                MessageBox.Show("Model file not found:\n" + model, "SaltLauncher",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -3022,7 +3032,7 @@ namespace SaltLauncer
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Failed to start basalt:\n" + ex.Message, "SaltLauncer",
+                MessageBox.Show("Failed to start basalt:\n" + ex.Message, "SaltLauncher",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
@@ -3102,7 +3112,7 @@ namespace SaltLauncer
                     string[] errs;
                     lock (_errBuf) errs = _errBuf.ToArray();
                     if (errs.Length > 0) msg += "\n\n" + string.Join(Environment.NewLine, errs);
-                    MessageBox.Show(this, msg, "SaltLauncer", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    MessageBox.Show(this, msg, "SaltLauncher", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 }
             });
         }
@@ -3114,7 +3124,7 @@ namespace SaltLauncer
             string dir = cmbCldDir.Text.Trim();
             if (dir.Length == 0 || !Directory.Exists(dir))
             {
-                MessageBox.Show("Folder not found:\n" + dir, "SaltLauncer",
+                MessageBox.Show("Folder not found:\n" + dir, "SaltLauncher",
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
@@ -3122,7 +3132,7 @@ namespace SaltLauncer
             {
                 DialogResult r = MessageBox.Show(this,
                     "basalt is not running.\nclaude would have no server to talk to.\n\nLaunch anyway?",
-                    "SaltLauncer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    "SaltLauncher", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (r != DialogResult.Yes) return;
             }
             string host = _adv.TxtHost.Text.Trim();
@@ -3136,7 +3146,7 @@ namespace SaltLauncer
             {
                 MessageBox.Show(this,
                     "Pick a basalt model in Advanced first —\nthe claude model name is derived from it.",
-                    "SaltLauncer", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    "SaltLauncher", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
             string apiKey = _adv.TxtApiKey.Text.Trim();
@@ -3163,7 +3173,7 @@ namespace SaltLauncer
             }
             catch (Exception ex)
             {
-                MessageBox.Show("Could not launch claude:\n" + ex.Message, "SaltLauncer",
+                MessageBox.Show("Could not launch claude:\n" + ex.Message, "SaltLauncher",
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
@@ -3349,7 +3359,7 @@ namespace SaltLauncer
             if (_running && _proc != null)
             {
                 DialogResult r = MessageBox.Show(this, "basalt is still running. Stop it and exit?",
-                    "SaltLauncer", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
+                    "SaltLauncher", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                 if (r != DialogResult.Yes)
                 {
                     e.Cancel = true;

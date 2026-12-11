@@ -1,4 +1,4 @@
-# SaltLauncer
+# SaltLauncher
 
 A small dark Windows app you can keep in the corner of your desktop to monitor the
 [basalt](https://github.com/... ) inference server — decode speed, token usage, status —
@@ -14,14 +14,14 @@ Startup failures (missing exe/model, start exception) also use message boxes.
 
 ## Main window (dark dashboard)
 
-![SaltLauncer main window — dark dashboard](images/dashboard.png)
+![SaltLauncher main window — dark dashboard](images/dashboard.png)
 
 Styled after the basalt server's own dashboard: tracked small-caps captions, hairline
 rules between blocks, an oversized cream hero figure and a monospace footer line — set in
 Geist / Geist Mono, the two faces the basalt dashboard itself uses (embedded as static TTF
 instances; see Build below).
 
-- **✳ SaltLauncer · status** — a drawn eight-spoke asterisk beside the title; the status
+- **✳ SaltLauncher · status** — a drawn eight-spoke asterisk beside the title; the status
   word, top right, always paired with its colour: `starting…` (amber) → `ready · idle`
   (green) → `generating` (orange, a live line within the last 15s) → `stopped` /
   `exited (N)` (red on a non-zero exit).
@@ -64,12 +64,12 @@ instances; see Build below).
 - **footer line · ♥** — one muted monospace line mirroring the newest non-error server
   line, basalt-dashboard style.
 
-Settings persist to `%APPDATA%\SaltLauncer\settings.ini`, including the window position
+Settings persist to `%APPDATA%\SaltLauncher\settings.ini`, including the window position
 and the claude launch options (the api key is stored as plain text).
 
 ## Advanced window (options)
 
-![SaltLauncer Advanced window — options](images/advanced.png)
+![SaltLauncher Advanced window — options](images/advanced.png)
 
 | Control | basalt flag | Default |
 |---|---|---|
@@ -135,17 +135,17 @@ No .NET SDK needed — it compiles with the C# compiler that ships with Windows:
 build.bat
 ```
 
-produces `SaltLauncer.exe` (and `SaltLauncer-selftest.exe`, which runs the stdout-parser
-tests: `SaltLauncer-selftest.exe --selftest`). Close a running SaltLauncer first — the
+produces `SaltLauncher.exe` (and `SaltLauncher-selftest.exe`, which runs the stdout-parser
+tests: `SaltLauncher-selftest.exe --selftest`). Close a running SaltLauncher first — the
 build can't overwrite a running exe.
 
 The GUI build embeds `app-icon.ico` twice: as the Win32 icon resource (the icon Explorer
-and the Start menu show for the exe) and as the managed resource `SaltLauncer.app-icon.ico`
+and the Start menu show for the exe) and as the managed resource `SaltLauncher.app-icon.ico`
 that the window loads at startup, so the taskbar/window icon works even if the exe is moved
 away from the .ico. The selftest build embeds neither — it has no window of its own.
 
 The GUI build also embeds five Geist / Geist Mono TTF instances (`fonts\geist-*.ttf`) as
-managed resources. At startup the app unpacks them to `%TEMP%\SaltLauncer\fonts-v2` and
+managed resources. At startup the app unpacks them to `%TEMP%\SaltLauncher\fonts-v2` and
 loads them into a private font collection, falling back to Segoe UI / Consolas if a face
 fails to load. They are the basalt dashboard's own typefaces, rebuilt as static weight
 instances from the google/fonts variable TTFs by `tools\fontgen.py` (SIL OFL 1.1 — see

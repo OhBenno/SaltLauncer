@@ -1,5 +1,5 @@
 @echo off
-rem Builds SaltLauncer.exe (GUI) and SaltLauncer-selftest.exe (console) with the
+rem Builds SaltLauncher.exe (GUI) and SaltLauncher-selftest.exe (console) with the
 rem C# compiler that ships with Windows — no .NET SDK required.
 setlocal
 cd /d "%~dp0"
@@ -20,13 +20,13 @@ rem the instances come from the authoritative TTF sources instead (fonts/OFL.txt
 rem The app unpacks them to %TEMP% at startup; the selftest build embeds none.
 "%CSC%" /nologo /codepage:65001 /target:winexe /platform:anycpu /win32manifest:app.manifest ^
   /win32icon:app-icon.ico ^
-  /resource:app-icon.ico,SaltLauncer.app-icon.ico ^
-  /resource:fonts\geist-400.ttf,SaltLauncer.fonts.geist-400.ttf ^
-  /resource:fonts\geist-500.ttf,SaltLauncer.fonts.geist-500.ttf ^
-  /resource:fonts\geist-700.ttf,SaltLauncer.fonts.geist-700.ttf ^
-  /resource:fonts\geist-mono-400.ttf,SaltLauncer.fonts.geist-mono-400.ttf ^
-  /resource:fonts\geist-mono-500.ttf,SaltLauncer.fonts.geist-mono-500.ttf ^
-  /out:SaltLauncer.exe ^
+  /resource:app-icon.ico,SaltLauncher.app-icon.ico ^
+  /resource:fonts\geist-400.ttf,SaltLauncher.fonts.geist-400.ttf ^
+  /resource:fonts\geist-500.ttf,SaltLauncher.fonts.geist-500.ttf ^
+  /resource:fonts\geist-700.ttf,SaltLauncher.fonts.geist-700.ttf ^
+  /resource:fonts\geist-mono-400.ttf,SaltLauncher.fonts.geist-mono-400.ttf ^
+  /resource:fonts\geist-mono-500.ttf,SaltLauncher.fonts.geist-mono-500.ttf ^
+  /out:SaltLauncher.exe ^
   /reference:System.dll ^
   /reference:System.Core.dll ^
   /reference:System.Drawing.dll ^
@@ -35,7 +35,7 @@ rem The app unpacks them to %TEMP% at startup; the selftest build embeds none.
 if errorlevel 1 goto :fail
 
 "%CSC%" /nologo /codepage:65001 /target:exe /platform:anycpu ^
-  /out:SaltLauncer-selftest.exe ^
+  /out:SaltLauncher-selftest.exe ^
   /reference:System.dll ^
   /reference:System.Core.dll ^
   /reference:System.Drawing.dll ^
@@ -43,7 +43,7 @@ if errorlevel 1 goto :fail
   src\Program.cs
 if errorlevel 1 goto :fail
 
-echo Built SaltLauncer.exe and SaltLauncer-selftest.exe
+echo Built SaltLauncher.exe and SaltLauncher-selftest.exe
 exit /b 0
 
 :fail

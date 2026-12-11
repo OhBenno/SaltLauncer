@@ -1,5 +1,5 @@
 """Convert the Geist / Geist Mono variable TTFs into the static TTF instances
-SaltLauncer embeds. GDI+ reads neither woff2 nor the variable 'wght' axis, and
+SaltLauncher embeds. GDI+ reads neither woff2 nor the variable 'wght' axis, and
 its font loader silently rejects the outlines fontTools produces when it
 de-compresses basalt's woff2 bundles — so the instances are built from the
 authoritative TTF sources instead (same faces basalt ships as
