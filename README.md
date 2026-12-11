@@ -98,6 +98,8 @@ running, since claude launches independently of the server:
 |---|---|---|
 | api key | `ANTHROPIC_API_KEY` | empty — an empty field *clears* the variable, so a signed-in account key can't shadow the server |
 | auth token | `ANTHROPIC_AUTH_TOKEN` | `basalt` (empty clears it) |
+| autocompact window | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | empty — when blank the variable isn't set and claude keeps its own tuned default |
+| max out tokens | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | empty — when blank the variable isn't set (claude defaults to 32000 for unrecognized models) |
 | claude args | appended to `claude --model <name>` | empty |
 
 ## Launching Claude Code against the server
@@ -112,6 +114,8 @@ name (extension stripped), pointed at the basalt server:
 | `ANTHROPIC_AUTH_TOKEN` | `basalt` — the Advanced window's auth-token field (empty clears it) |
 | `ANTHROPIC_API_KEY` | *(empty)* — the Advanced window's api-key field (empty clears it) |
 | `CLAUDE_CODE_MAX_CONTEXT_TOKENS` | the Advanced window's max-context value (default 153600) |
+| `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | the Advanced window's autocompact-window field — set only when non-blank (e.g. `140k` to compact before the 153600 cap) |
+| `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | the Advanced window's max-out-tokens field — set only when non-blank |
 
 Equivalent of:
 

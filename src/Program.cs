@@ -1957,6 +1957,7 @@ namespace SaltLauncher
         public TextBox TxtDir, TxtMaxCtx, TxtHost, TxtPort, TxtGpu, TxtExtra, TxtPreview;
         public TextBox TxtReasonBudget, TxtThinkLoop, TxtTemp, TxtTopP, TxtTopK;
         public TextBox TxtApiKey, TxtAuthToken, TxtCldExtra;   // claude launch options
+        public TextBox TxtAcWindow, TxtMaxOut;                 // auto-compact window · max output tokens
         public ListCombo CmbModel, CmbKv, CmbPle, CmbVision, CmbGpuMode, CmbReason;
         public CheckBox ChkRequestLines;
 
@@ -1981,7 +1982,7 @@ namespace SaltLauncher
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(540, 556);
+            ClientSize = new Size(540, 586);
             // The dashboard's dress throughout: same surface, inks, Geist faces,
             // rounded pills and dropdowns the main window carries.
             Font = new Font(Fonts.Sans, 9f);
@@ -2000,6 +2001,10 @@ namespace SaltLauncher
             TxtApiKey = Ui.Box(240, "");
             TxtAuthToken = Ui.Box(100, "basalt");
             TxtCldExtra = Ui.Box(400, "");
+            // Blank by default: an empty field drops the env var, so claude keeps
+            // its own tuned defaults unless the user asks for a specific figure.
+            TxtAcWindow = Ui.Box(70, "");
+            TxtMaxOut = Ui.Box(70, "");
             // The advised serve defaults (reasoning + sampling): the fields carry
             // the recommended figures so a fresh install launches the advised
             // command line; blanking a field drops its flag entirely.
@@ -2038,14 +2043,15 @@ namespace SaltLauncher
             int capW = 0;
             foreach (string s in new string[] { "Basalt dir:", "Model:", "Ctx:", "KV:",
                 "PLE-IO:", "Vision:", "Reasoning:", "Reason budget:", "Think loop:",
-                "Sampling:", "GPU:", "GPU mode:", "Host:", "Port:", "Extra args:" })
+                "Sampling:", "GPU:", "GPU mode:", "Host:", "Port:", "Extra args:",
+                "Autocompact win:", "Max out tokens:" })
                 capW = Math.Max(capW, TextRenderer.MeasureText(s, Ui.FieldCap).Width);
 
             _grid = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
-                RowCount = 14,
+                RowCount = 15,
                 BackColor = Theme.Bg,
                 Padding = new Padding(0),
                 Margin = new Padding(0),
@@ -2102,6 +2108,10 @@ namespace SaltLauncher
             rowKeys.Controls.Add(TxtAuthToken);
             rowKeys.Size = new Size(ax + TxtAuthToken.Width, 26);
             GridRow(rowKeys, true, 30);
+            // The two claude window knobs: blank drops the env var entirely, so
+            // claude keeps its own defaults. Tooltips below name each variable.
+            GridPair(Ui.Cell(capW, "Autocompact win:", TxtAcWindow, null, null),
+                     Ui.Cell(capW, "Max out tokens:", TxtMaxOut, null, null));
             GridRow(Ui.Cell(capW, "Claude args:", TxtCldExtra, null, null), true, 30);
 
             // name the three sampling boxes after the flags they feed
@@ -2111,6 +2121,8 @@ namespace SaltLauncher
             tips.SetToolTip(TxtTemp, "--temperature");
             tips.SetToolTip(TxtTopP, "--top-p");
             tips.SetToolTip(TxtTopK, "--top-k");
+            tips.SetToolTip(TxtAcWindow, "CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+            tips.SetToolTip(TxtMaxOut, "CLAUDE_CODE_MAX_OUTPUT_TOKENS");
 
             lblNote = new Label
             {
@@ -2151,7 +2163,7 @@ namespace SaltLauncher
                 BackColor = Theme.Bg,
                 Padding = new Padding(12, 10, 12, 8),
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 408));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 438));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
@@ -2195,6 +2207,8 @@ namespace SaltLauncher
             TxtApiKey.TextChanged += changed;
             TxtAuthToken.TextChanged += changed;
             TxtCldExtra.TextChanged += changed;
+            TxtAcWindow.TextChanged += changed;
+            TxtMaxOut.TextChanged += changed;
             // ListCombo raises one TextChanged for typing and for picking a row
             // off the sheet alike — a selection lands through SetTextCommit.
             CmbModel.TextChanged += changed;
@@ -2975,6 +2989,8 @@ namespace SaltLauncher
                 if (kv.ContainsKey("cldkey")) _adv.TxtApiKey.Text = kv["cldkey"];
                 if (kv.ContainsKey("cldtoken")) _adv.TxtAuthToken.Text = kv["cldtoken"];
                 if (kv.ContainsKey("cldargs")) _adv.TxtCldExtra.Text = kv["cldargs"];
+                if (kv.ContainsKey("cldacw")) _adv.TxtAcWindow.Text = kv["cldacw"];
+                if (kv.ContainsKey("cldmot")) _adv.TxtMaxOut.Text = kv["cldmot"];
                 if (kv.ContainsKey("clddir")) cmbCldDir.Text = kv["clddir"];
                 if (kv.ContainsKey("cldhist"))
                 {
@@ -3022,6 +3038,8 @@ namespace SaltLauncher
                 sb.AppendLine("cldkey=" + _adv.TxtApiKey.Text.Trim());
                 sb.AppendLine("cldtoken=" + _adv.TxtAuthToken.Text.Trim());
                 sb.AppendLine("cldargs=" + _adv.TxtCldExtra.Text);
+                sb.AppendLine("cldacw=" + _adv.TxtAcWindow.Text.Trim());
+                sb.AppendLine("cldmot=" + _adv.TxtMaxOut.Text.Trim());
                 sb.AppendLine("clddir=" + cmbCldDir.Text.Trim());
                 sb.AppendLine("cldhist=" + string.Join("|", _cldHistory.ToArray()));
                 if (_saveX != int.MinValue)
@@ -3233,10 +3251,19 @@ namespace SaltLauncher
             // api key / auth token field clears it, so a signed-in account key
             // can't shadow the server).
             psi.UseShellExecute = true;
-            psi.Arguments = "/k set \"ANTHROPIC_BASE_URL=http://" + host + ":" + port + "\"" +
-                " && set \"ANTHROPIC_AUTH_TOKEN=" + authToken + "\"" +
-                " && set \"ANTHROPIC_API_KEY=" + apiKey + "\"" +
-                " && set \"CLAUDE_CODE_MAX_CONTEXT_TOKENS=" + ctx + "\"" +
+            var sets = new List<string> {
+                "set \"ANTHROPIC_BASE_URL=http://" + host + ":" + port + "\"",
+                "set \"ANTHROPIC_AUTH_TOKEN=" + authToken + "\"",
+                "set \"ANTHROPIC_API_KEY=" + apiKey + "\"",
+                "set \"CLAUDE_CODE_MAX_CONTEXT_TOKENS=" + ctx + "\"",
+            };
+            // The two window knobs are optional: a blank field drops the variable
+            // so claude keeps its own tuned defaults.
+            string acw = _adv.TxtAcWindow.Text.Trim();
+            string mot = _adv.TxtMaxOut.Text.Trim();
+            if (acw.Length > 0) sets.Add("set \"CLAUDE_CODE_AUTO_COMPACT_WINDOW=" + acw + "\"");
+            if (mot.Length > 0) sets.Add("set \"CLAUDE_CODE_MAX_OUTPUT_TOKENS=" + mot + "\"");
+            psi.Arguments = "/k " + string.Join(" && ", sets.ToArray()) +
                 " && claude --model " + Quote(cldModel);
             foreach (string a in TokenizeArgs(_adv.TxtCldExtra.Text))
                 psi.Arguments += " " + Quote(a);
