@@ -892,33 +892,31 @@ namespace SaltLauncher
             };
         }
 
-        /// <summary>One labelled row as a single flow item: caption, field and
-        /// trailing button travel together in one panel, so the wrapping grid can
-        /// never strand a caption at the end of a line while its field wraps to
-        /// the next.</summary>
-        public static void Row(FlowLayoutPanel flow, string caption, Control a, Control b)
+        /// <summary>One options-grid cell row: the caption sits in a fixed-width
+        /// slot — every caption in the window shares the widest one, measured in
+        /// AdvancedForm's constructor — so fields line up down the column instead
+        /// of drifting with caption length. Up to three controls follow; returns
+        /// the panel, the caller places it in the grid. An empty caption leaves
+        /// the slot out (a bare control cell).</summary>
+        public static Panel Cell(int capW, string caption, Control a, Control b, Control c)
         {
-            Row(flow, caption, a, b, null);
-        }
-
-        public static void Row(FlowLayoutPanel flow, string caption, Control a, Control b, Control c)
-        {
-            var row = new Panel { BackColor = Theme.Bg, Margin = new Padding(6, 4, 3, 2) };
+            var row = new Panel { BackColor = Theme.Bg, Margin = new Padding(3, 2, 0, 2) };
             int x = 0;
             if (caption.Length > 0)
             {
                 // The dashboard's field-caption style (used tokens · context ·
                 // requests): regular Geist at the caption size, muted ink.
                 var l = Lbl(caption, FieldCap, Theme.Muted);
-                l.Location = new Point(0, Math.Max(0, (26 - l.PreferredHeight) / 2));
+                l.AutoSize = false;
+                l.Size = new Size(capW, 26);
                 row.Controls.Add(l);
-                x = l.PreferredWidth + 3;
+                x = capW + 3;
             }
             if (a != null) { a.Location = new Point(x, 0); x += a.Width + 3; row.Controls.Add(a); }
             if (b != null) { b.Location = new Point(x, 0); x += b.Width + (c != null ? 3 : 0); row.Controls.Add(b); }
             if (c != null) { c.Location = new Point(x, 0); x += c.Width; row.Controls.Add(c); }
             row.Size = new Size(x, 26);
-            flow.Controls.Add(row);
+            return row;
         }
 
         /// <summary>A full-width hairline divider — the basalt dashboard separates
@@ -1964,6 +1962,8 @@ namespace SaltLauncher
 
         Label lblNote;
         RoundedButton btnBrowseDir, btnBrowseModel;
+        TableLayoutPanel _grid;
+        int _gr;   // next grid row
 
         public event EventHandler Changed;
 
@@ -1981,7 +1981,7 @@ namespace SaltLauncher
             MinimizeBox = false;
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(540, 528);
+            ClientSize = new Size(540, 556);
             // The dashboard's dress throughout: same surface, inks, Geist faces,
             // rounded pills and dropdowns the main window carries.
             Font = new Font(Fonts.Sans, 9f);
@@ -2028,47 +2028,89 @@ namespace SaltLauncher
             btnBrowseDir = new RoundedButton("…", Theme.Muted, Theme.BtnBorder);
             btnBrowseModel = new RoundedButton("…", Theme.Muted, Theme.BtnBorder);
 
-            var grid = new FlowLayoutPanel
+            // ---- the options grid: two aligned columns ----
+            // The old flow wrap let each row land wherever it fitted, so captions
+            // drifted and lines broke at arbitrary points. Now the grid is a
+            // TableLayoutPanel: every caption shares one fixed-width slot (the
+            // widest caption wins, measured here), fields line up down each
+            // column, and the BASALT / CLAUDE tracked captions break the form
+            // into its two halves the way the dashboard separates its blocks.
+            int capW = 0;
+            foreach (string s in new string[] { "Basalt dir:", "Model:", "Ctx:", "KV:",
+                "PLE-IO:", "Vision:", "Reasoning:", "Reason budget:", "Think loop:",
+                "Sampling:", "GPU:", "GPU mode:", "Host:", "Port:", "Extra args:" })
+                capW = Math.Max(capW, TextRenderer.MeasureText(s, Ui.FieldCap).Width);
+
+            _grid = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                WrapContents = true,
-                FlowDirection = FlowDirection.LeftToRight,
+                ColumnCount = 2,
+                RowCount = 14,
                 BackColor = Theme.Bg,
                 Padding = new Padding(0),
                 Margin = new Padding(0),
             };
-            Ui.Row(grid, "Basalt dir:", TxtDir, btnBrowseDir);
-            Ui.Row(grid, "Model:", CmbModel, btnBrowseModel);
-            Ui.Row(grid, "Ctx:", TxtMaxCtx, null);
-            Ui.Row(grid, "KV:", CmbKv, null);
-            Ui.Row(grid, "PLE-IO:", CmbPle, null);
-            Ui.Row(grid, "Vision:", CmbVision, null);
+            _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+            _grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50f));
+
+            GridRow(SecCaption("BASALT"), true, 24);
+            // the two path rows are wide — they span both columns
+            GridRow(Ui.Cell(capW, "Basalt dir:", TxtDir, btnBrowseDir, null), true, 30);
+            GridRow(Ui.Cell(capW, "Model:", CmbModel, btnBrowseModel, null), true, 30);
+            // context + quantisation
+            GridPair(Ui.Cell(capW, "Ctx:", TxtMaxCtx, null, null),
+                     Ui.Cell(capW, "KV:", CmbKv, null, null));
+            GridPair(Ui.Cell(capW, "PLE-IO:", CmbPle, null, null),
+                     Ui.Cell(capW, "Vision:", CmbVision, null, null));
             // reasoning + sampling — the advised serve figures; blanking a field
             // (or picking an empty reasoning value) drops its flag from the command
-            Ui.Row(grid, "Reasoning:", CmbReason, null);
-            Ui.Row(grid, "Reason budget:", TxtReasonBudget, null);
-            Ui.Row(grid, "Think loop:", TxtThinkLoop, null);
-            Ui.Row(grid, "Sampling:", TxtTemp, TxtTopP, TxtTopK);
-            Ui.Row(grid, "GPU:", TxtGpu, null);
-            Ui.Row(grid, "GPU mode:", CmbGpuMode, null);
-            Ui.Row(grid, "Host:", TxtHost, null);
-            Ui.Row(grid, "Port:", TxtPort, null);
-            ChkRequestLines.Margin = new Padding(6, 4, 3, 2);
-            grid.Controls.Add(ChkRequestLines);
-            Ui.Row(grid, "Extra args:", TxtExtra, null);
+            GridPair(Ui.Cell(capW, "Reasoning:", CmbReason, null, null),
+                     Ui.Cell(capW, "Reason budget:", TxtReasonBudget, null, null));
+            GridPair(Ui.Cell(capW, "Think loop:", TxtThinkLoop, null, null),
+                     Ui.Cell(capW, "GPU:", TxtGpu, null, null));
+            // hardware + endpoint
+            GridPair(Ui.Cell(capW, "GPU mode:", CmbGpuMode, null, null),
+                     Ui.Cell(capW, "Host:", TxtHost, null, null));
+            GridPair(Ui.Cell(capW, "Port:", TxtPort, null, null),
+                     Ui.Cell(0, "", ChkRequestLines, null, null));
+            // sampling rides as one full-width row: three boxes in a row read
+            // better than three half-cells, and the boxes carry tooltips naming
+            // the flag each feeds
+            GridRow(Ui.Cell(capW, "Sampling:", TxtTemp, TxtTopP, TxtTopK), true, 30);
+            GridRow(Ui.Cell(capW, "Extra args:", TxtExtra, null, null), true, 30);
 
-            // claude launch options. The tracked caption breaks them from the
-            // basalt flags above (AutoSize off + wide enough that the flow must
-            // wrap here); they stay editable while basalt runs, since claude
-            // launches independently of the server.
-            var lblClaude = new TrackedLabel("CLAUDE", Ui.SectionCap, Theme.Muted);
-            lblClaude.AutoSize = false;
-            lblClaude.Size = new Size(505, 16);
-            lblClaude.Margin = new Padding(6, 12, 3, 3);
-            grid.Controls.Add(lblClaude);
-            Ui.Row(grid, "API key:", TxtApiKey, null);
-            Ui.Row(grid, "Auth token:", TxtAuthToken, null);
-            Ui.Row(grid, "Claude args:", TxtCldExtra, null);
+            // claude launch options — a tracked caption breaks them from the
+            // basalt flags above; they stay editable while basalt runs, since
+            // claude launches independently of the server.
+            GridRow(SecCaption("CLAUDE"), true, 24);
+            // API key + auth token share one row: two auto-width caption/field
+            // pairs (the fixed slot is for the single-field columns; a double
+            // row can't afford two slots inside 516px).
+            var rowKeys = new Panel { BackColor = Theme.Bg, Margin = new Padding(3, 2, 0, 2), Height = 26 };
+            var lKey = Ui.Lbl("API key:", Ui.FieldCap, Theme.Muted);
+            var lTok = Ui.Lbl("Auth token:", Ui.FieldCap, Theme.Muted);
+            lKey.Location = new Point(0, Math.Max(0, (26 - lKey.PreferredHeight) / 2));
+            int kx = lKey.PreferredWidth + 4;
+            TxtApiKey.Location = new Point(kx, 0);
+            int tx = kx + TxtApiKey.Width + 20;
+            lTok.Location = new Point(tx, Math.Max(0, (26 - lTok.PreferredHeight) / 2));
+            int ax = tx + lTok.PreferredWidth + 4;
+            TxtAuthToken.Location = new Point(ax, 0);
+            rowKeys.Controls.Add(lKey);
+            rowKeys.Controls.Add(TxtApiKey);
+            rowKeys.Controls.Add(lTok);
+            rowKeys.Controls.Add(TxtAuthToken);
+            rowKeys.Size = new Size(ax + TxtAuthToken.Width, 26);
+            GridRow(rowKeys, true, 30);
+            GridRow(Ui.Cell(capW, "Claude args:", TxtCldExtra, null, null), true, 30);
+
+            // name the three sampling boxes after the flags they feed
+            var tips = new ToolTip();
+            tips.BackColor = Theme.Field;
+            tips.ForeColor = Theme.Text;
+            tips.SetToolTip(TxtTemp, "--temperature");
+            tips.SetToolTip(TxtTopP, "--top-p");
+            tips.SetToolTip(TxtTopK, "--top-k");
 
             lblNote = new Label
             {
@@ -2109,11 +2151,11 @@ namespace SaltLauncher
                 BackColor = Theme.Bg,
                 Padding = new Padding(12, 10, 12, 8),
             };
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 380));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 408));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 22));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
-            root.Controls.Add(grid, 0, 0);
+            root.Controls.Add(_grid, 0, 0);
             root.Controls.Add(lblNote, 0, 1);
             root.Controls.Add(TxtPreview, 0, 2);
             root.Controls.Add(btnRow, 0, 3);
@@ -2162,6 +2204,37 @@ namespace SaltLauncher
             CmbGpuMode.TextChanged += changed;
             CmbReason.TextChanged += changed;
             ChkRequestLines.CheckedChanged += changed;
+        }
+
+        /// <summary>Add one row to the options grid: the control goes in column 0
+        /// at the current row (spanning both columns when asked), the row style is
+        /// appended, and the row counter advances.</summary>
+        void GridRow(Control c, bool span, float h)
+        {
+            _grid.Controls.Add(c, 0, _gr);
+            if (span) _grid.SetColumnSpan(c, 2);
+            _grid.RowStyles.Add(new RowStyle(SizeType.Absolute, h));
+            _gr++;
+        }
+
+        /// <summary>Add one two-cell row: a panel in each column, one 30px row.</summary>
+        void GridPair(Panel a, Panel b)
+        {
+            _grid.Controls.Add(a, 0, _gr);
+            _grid.Controls.Add(b, 1, _gr);
+            _grid.RowStyles.Add(new RowStyle(SizeType.Absolute, 30));
+            _gr++;
+        }
+
+        /// <summary>A tracked section caption (BASALT / CLAUDE) — the dashboard's
+        /// PREFILL dress — spanning the grid as a block break.</summary>
+        TrackedLabel SecCaption(string text)
+        {
+            var l = new TrackedLabel(text, Ui.SectionCap, Theme.Muted);
+            l.AutoSize = false;
+            l.Size = new Size(500, 16);
+            l.Margin = new Padding(3, 6, 0, 2);
+            return l;
         }
 
         /// <summary>An option list in the dashboard's dropdown dress: the same
@@ -2259,8 +2332,8 @@ namespace SaltLauncher
         public MainForm()
         {
             Text = "SaltLauncher";
-            ClientSize = new Size(730, 387);
-            MinimumSize = new Size(730, 370);
+            ClientSize = new Size(860, 387);
+            MinimumSize = new Size(860, 370);
             StartPosition = FormStartPosition.CenterScreen;
             Font = new Font(Fonts.Sans, 9f);
             BackColor = Theme.Bg;
@@ -2365,7 +2438,7 @@ namespace SaltLauncher
             pnlHero.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pnlHero.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             pnlHero.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            pnlHero.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 452));
+            pnlHero.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 500));
             pnlHero.Controls.Add(lblTpsBig, 0, 0);
             pnlHero.Controls.Add(lblUnit, 1, 0);
 
